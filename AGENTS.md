@@ -24,6 +24,16 @@ Verified live against the bundled binary (probes + the integration tests):
 - `cactus_render` returns `{"system":..., "tools":<normalized echo as a JSON string — the engine adds "required":[]>, "calls":..., "valid":true}`.
 - **Out buffer sizing:** output functions start at **64 KiB** (the upstream Python client's `1 << 16` default) and grow to the exact required size on the too-small error — no 1MB-class allocation on the common path.
 
+## Conversation lifecycle (verified 2026-12-17)
+- `cactus_init` establishes the system+tools prefix (return = prefix token count). `cactus_reset()` starts a new conversation WITHOUT reinit — verified live: `cactus_complete` works immediately after reset and the init state (prefix) survives. Reinit is idempotent (same prefix count) and legal mid-session.
+- Every turn stays in the conversation (KV) until `cactus_reset()` — matching the official client's own guidance to reset between independent queries (its stateless mode resets every turn).
+- **Pending tool-call contract** (verified error text): when `cactus_complete` returns unresolved `function_calls`, the next `cactus_complete` must feed the results as a JSON array in call order (passed as the next turn's text), or it fails with `the calls of the last turn are waiting for their results, a JSON array of N entry in call order, or cactus_reset`. `cactus_reset()` also serves as "abort the in-flight tool round".
+- The reference client models this as one conversation per agent instance: on system-text change (its auto-date fact), or when another instance took the singleton slot, it reinits and replays its stored history to restore its conversation.
+
+## Thread safety (2026-12-17)
+- The 4.2.2 runtime is a process-wide singleton: one conversation, one pending tool-call state, one streaming session. The binary exports no lock, and the official python client serializes ALL engine access (`@synchronized` on every public op; the fine-tuned path runs the engine in a subprocess behind a lock).
+- **All public `CactusNativeEngine` methods are `synchronized`** (the engine class monitor): concurrent Java callers are serialized, never executed in parallel. This is the conservative contract — no cross-modality concurrency test was run (skipped by owner decision 2026-12-17), so per-modality parallelism (e.g. STT while completing) remains an engine-side question, not a wrapper-side assumption.
+
 ## Python reference client notes (cactus-compute wheel)
 The official client's worker (`cactus/_worker.py`) uses the same flat 14-function API this binding targets:
 - `cactus_load(bytes)` → `cactus_init(system, tools, index)` (return = prefix token count, reported as `prefix_tokens`) → `cactus_complete(text, pcm, count, max, out, cap)`.

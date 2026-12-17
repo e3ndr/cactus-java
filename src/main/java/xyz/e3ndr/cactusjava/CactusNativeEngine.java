@@ -54,6 +54,13 @@ import lombok.NonNull;
  *       size when the runtime reports the buffer too small.</li>
  * </ul>
  *
+ * <p>
+ * <strong>Thread safety:</strong> every public method is synchronized on
+ * this class. The 4.2.2 runtime is a process-wide singleton (one
+ * conversation, one pending tool-call state, one streaming session) and
+ * the official reference client serializes all access the same way —
+ * concurrent callers are serialized, never executed in parallel.
+ *
  * @deprecated This exposes the native interface for Cactus. Use {@link Cactus}
  *             instead, which provides a simpler API.
  */
@@ -232,7 +239,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if loading fails
      */
     @Deprecated
-    public static int cactusLoad(@NonNull byte[] cact) throws CactusException {
+    public static synchronized int cactusLoad(@NonNull byte[] cact) throws CactusException {
         return check(FFI.cactus_load(cact, cact.length));
     }
 
@@ -243,7 +250,7 @@ public final class CactusNativeEngine {
      * @return modality bitmask
      */
     @Deprecated
-    public static int cactusModels() {
+    public static synchronized int cactusModels() {
         return FFI.cactus_models();
     }
 
@@ -253,7 +260,7 @@ public final class CactusNativeEngine {
      * @return last error message
      */
     @Deprecated
-    public static @NonNull String cactusLastError() {
+    public static synchronized @NonNull String cactusLastError() {
         String err = FFI.cactus_last_error();
         return err == null ? "" : err;
     }
@@ -272,7 +279,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if initialization fails
      */
     @Deprecated
-    public static int cactusInit(
+    public static synchronized int cactusInit(
         @Nullable String systemPrompt,
         /* JsonArray */ @Nullable String toolsJson,
         @Nullable String toolIndexPath
@@ -293,7 +300,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if rendering fails
      */
     @Deprecated
-    public static @NonNull String cactusRender(
+    public static synchronized @NonNull String cactusRender(
         @NonNull String systemPrompt,
         /* JsonArray */ @NonNull String toolsJson,
         /* JsonArray */ @NonNull String callsJson
@@ -314,7 +321,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if completion fails
      */
     @Deprecated
-    public static @NonNull String cactusComplete(
+    public static synchronized @NonNull String cactusComplete(
         @Nullable String input,
         @Nullable float[] pcm,
         int maxNewTokens
@@ -330,7 +337,7 @@ public final class CactusNativeEngine {
      * @param wordTimestamps {@code true} to enable word-level timestamps
      */
     @Deprecated
-    public static void cactusSetAudio(
+    public static synchronized void cactusSetAudio(
         @Nullable String language,
         @Nullable String keywords,
         boolean wordTimestamps
@@ -344,7 +351,7 @@ public final class CactusNativeEngine {
      * @param threads thread count ({@code 0} for automatic)
      */
     @Deprecated
-    public static void cactusSetThreads(int threads) {
+    public static synchronized void cactusSetThreads(int threads) {
         FFI.cactus_set_threads(threads);
     }
 
@@ -352,7 +359,7 @@ public final class CactusNativeEngine {
      * Resets the runtime's KV cache / conversation state.
      */
     @Deprecated
-    public static void cactusReset() {
+    public static synchronized void cactusReset() {
         FFI.cactus_reset();
     }
 
@@ -369,7 +376,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if transcription fails
      */
     @Deprecated
-    public static @NonNull String cactusTranscribe(
+    public static synchronized @NonNull String cactusTranscribe(
         @NonNull float[] pcm,
         @Nullable String language,
         @Nullable String keywords,
@@ -390,7 +397,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if processing fails
      */
     @Deprecated
-    public static @NonNull String cactusStreamTranscribeProcess(
+    public static synchronized @NonNull String cactusStreamTranscribeProcess(
         @NonNull float[] pcm,
         @Nullable String language,
         @Nullable String keywords
@@ -406,7 +413,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if stopping fails
      */
     @Deprecated
-    public static @NonNull String cactusStreamTranscribeStop() throws CactusException {
+    public static synchronized @NonNull String cactusStreamTranscribeStop() throws CactusException {
         return callOutput(out -> FFI.cactus_stream_transcribe_stop(out, out.length));
     }
 
@@ -425,7 +432,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if description fails
      */
     @Deprecated
-    public static @NonNull String cactusDescribe(
+    public static synchronized @NonNull String cactusDescribe(
         @NonNull byte[] rgb,
         int width,
         int height,
@@ -447,7 +454,7 @@ public final class CactusNativeEngine {
      * @throws CactusException if embedding fails
      */
     @Deprecated
-    public static @NonNull float[] cactusEmbed(
+    public static synchronized @NonNull float[] cactusEmbed(
         @Nullable String input,
         @Nullable float[] pcm
     ) throws CactusException {
