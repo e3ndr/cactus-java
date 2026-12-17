@@ -1,0 +1,234 @@
+package xyz.e3ndr.cactusjava;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.image.BufferedImage;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.imageio.ImageIO;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import co.casterlabs.rakurai.json.Rson;
+import co.casterlabs.rakurai.json.element.JsonObject;
+import xyz.e3ndr.cactusjava.test.ModelLoader;
+import xyz.e3ndr.cactusjava.types.chat.CactusTool;
+import xyz.e3ndr.cactusjava.types.chat.CactusTurn;
+import xyz.e3ndr.cactusjava.types.description.CactusDescribeOptions;
+import xyz.e3ndr.cactusjava.types.description.CactusRelation;
+import xyz.e3ndr.cactusjava.types.description.CactusSceneDescription;
+import xyz.e3ndr.cactusjava.types.transcription.CactusStreamChunk;
+import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
+
+/**
+ * Integration tests for the idiomatic {@link Cactus} wrapper against the
+ * bundled 4.2.2 native library and the bundled Whistle (speech), Needle 3
+ * (text) and Mirage (vision) models.
+ */
+class CactusTest {
+
+    @BeforeAll
+    static void loadModels() throws Exception {
+        Cactus.loadModel(ModelLoader.readBytes("whistle.cact"));
+        Cactus.loadModel(ModelLoader.readBytes("needle3.cact"));
+        Cactus.loadModel(ModelLoader.readBytes("mirage.cact"));
+        Cactus.setThreads(4);
+    }
+
+    @Test
+    void loadedModalitiesAreSpeechTextAndVision() {
+        Set<CactusModality> loaded = Cactus.loadedModalities();
+        assertTrue(loaded.contains(CactusModality.SPEECH));
+        assertTrue(loaded.contains(CactusModality.TEXT));
+        assertTrue(loaded.contains(CactusModality.VISION));
+        assertTrue(Cactus.isLoaded(CactusModality.SPEECH));
+    }
+
+    @Test
+    void transcribeParsesNativeJson() throws Exception {
+        float[] pcm = WavFixture.readF32("phrase.f32.wav");
+        CactusTranscription t = Cactus.transcribe(pcm, "en", null, false);
+        assertEquals("The quick brown fox jumps over the lazy dog.", t.text);
+        assertEquals("en", t.language);
+        assertNotNull(t.timeToFirstTokenMs);
+        assertNotNull(t.decodeTps);
+        assertNull(t.words);
+    }
+
+    @Test
+    void transcribeWithWordTimestampsParsesWords() throws Exception {
+        float[] pcm = WavFixture.readF32("phrase.f32.wav");
+        CactusTranscription t = Cactus.transcribe(pcm, "en", null, true);
+        assertNotNull(t.words);
+        assertEquals(9, t.words.size());
+        assertEquals("The", t.words.get(0).word);
+        assertTrue(t.words.get(0).probability > 0.5);
+    }
+
+    @Test
+    void streamingSessionProducesFinalChunk() throws Exception {
+        float[] pcm = WavFixture.readF32("phrase.f32.wav");
+        int half = pcm.length / 2;
+        try (CactusTranscriber transcriber = Cactus.startStreamingTranscription("en", null)) {
+            CactusStreamChunk first = transcriber.process(Arrays.copyOf(pcm, half));
+            assertNotNull(first);
+            assertFalse(first.pending.isEmpty());
+            transcriber.process(Arrays.copyOfRange(pcm, half, pcm.length));
+            CactusStreamChunk stop = transcriber.stop();
+            assertNotNull(stop);
+            assertFalse(stop.text.isEmpty());
+            assertFalse(stop.words.isEmpty());
+        }
+    }
+
+    @Test
+    void session() throws Exception {
+        AtomicBoolean toolCalled = new AtomicBoolean(false);
+
+        try (CactusChatSession session = Cactus.startSession(
+            "You are a helpful assistant. Respond to the user when appropriate.",
+            new CactusTool(
+                "play_song", "Plays the requested song.",
+                (call) -> {
+                    toolCalled.set(true);
+                    return JsonObject.singleton("success", true);
+                },
+                CactusTool.Property.ofString("song_name", "The name of the song to play", true),
+                CactusTool.Property.ofString("artist_name", "The name of the artist, if known", false)
+            )
+        )) {
+            session.complete("play misery business by paramore", 128);
+            assertTrue(toolCalled.get(), "the tool must be called by the model");
+        }
+    }
+
+    @Test
+    void sessionWithoutToolsCompletes() throws Exception {
+        // No tools declared: the engine's first turn is the empty-call envelope
+        // (verified 4.2.2), and the session terminates there -- the reference
+        // client ends its tool loop on empty calls (feeding an empty results
+        // array back would loop forever).
+        try (CactusChatSession session = Cactus.startSession(
+            "You are a helpful assistant. Respond to the user when appropriate."
+        )) {
+            CactusChatSession.Response response = session.complete("Say hello in one short sentence.", 32);
+            assertEquals(1, response.turns().size());
+            CactusTurn last = response.turns().get(0);
+            assertEquals(CactusTurn.Type.CALL, last.type);
+            assertTrue(last.functionCalls.isEmpty());
+            assertNull(last.response);
+            assertNotNull(last.reasoning);
+            assertNotNull(last.decodeTps);
+        }
+    }
+
+    @Test
+    void agenticFlowExecutesTheToolAndFeedsTheResult() throws Exception {
+        try (CactusChatSession session = Cactus.startSession(
+            "You are a helpful assistant. Respond to the user when appropriate.",
+            new CactusTool(
+                "get_time",
+                "Get the current time in a timezone.",
+                (call) -> JsonObject.singleton("time", "17:39 EDT"),
+                CactusTool.Property.ofString("timezone", "The IANA timezone", true)
+            )
+        )) {
+            CactusChatSession.Response response = session.complete("What time is it in New York?", 96);
+            assertEquals(2, response.turns().size());
+            // the call turn: the model issued the lookup, and the session wired
+            // the executor's result onto the parsed call
+            CactusTurn callTurn = response.turns().get(0);
+            assertEquals(CactusTurn.Type.CALL, callTurn.type);
+            assertEquals(1, callTurn.functionCalls.size());
+            assertEquals("get_time", callTurn.functionCalls.get(0).name);
+            assertNotNull(callTurn.functionCalls.get(0).result);
+            // the respond turn: the fed result is visible downstream
+            CactusTurn last = response.turns().get(1);
+            assertEquals(CactusTurn.Type.RESPOND, last.type);
+            assertTrue(
+                (last.reasoning != null && last.reasoning.contains("17:39"))
+                    || (last.response != null && last.response.contains("17:39")),
+                "the fed result must be visible in the final turn: " + last.reasoning + " / " + last.response
+            );
+        }
+    }
+
+    @Test
+    void audioCompletionCarriesTheTranscriptionFields() throws Exception {
+        try (CactusChatSession session = Cactus.startSession(
+            "You are a helpful assistant. Respond to the user when appropriate."
+        )) {
+            float[] pcm = WavFixture.readF32("phrase.f32.wav");
+            CactusChatSession.Response response = session.complete(pcm, 96);
+            // the audio pass runs on the first turn; its result rides the envelope
+            CactusTurn first = response.turns().get(0);
+            assertEquals("The quick brown fox jumps over the lazy dog.", first.audioTranscription);
+            assertEquals("en", first.audioLanguage);
+            assertNotNull(first.audioTtftMs);
+            assertNotNull(first.audioDecodeTps);
+        }
+    }
+
+    @Test
+    void describeOptionsSerializeWithTheWireNamesAndOmitNulls() {
+        CactusDescribeOptions options = new CactusDescribeOptions(
+            List.of("scene", "objects"), null, "polygons", 0.5, null, null, null, 8, null
+        );
+        String json = Rson.DEFAULT.toJson(options).toString();
+        // the engine's option vocabulary is case-sensitive snake_case: a
+        // camelCase key would be an unknown key the engine silently ignores
+        assertTrue(json.contains("\"sections\":[\"scene\",\"objects\"]"), json);
+        assertTrue(json.contains("\"mask_format\":\"polygons\""), json);
+        assertTrue(json.contains("\"conf\":0.5"), json);
+        assertTrue(json.contains("\"max_tokens\":8"), json);
+        // absent (null) options are omitted (the engine defaults apply)
+        assertFalse(json.contains("text_conf"), json);
+        assertFalse(json.contains("\"fields\""), json);
+        assertFalse(json.contains("\"form\""), json);
+    }
+
+    @Test
+    void describeExamplePhotoProducesSceneGraph() throws Exception {
+        BufferedImage img = ImageIO.read(CactusTest.class.getResourceAsStream("/example-photo.jpg"));
+        CactusSceneDescription d = Cactus.describe(img, null, null, null);
+        // the scene is populated (the default returns all sections + reasoning)
+        assertNotNull(d.scene);
+        assertNotNull(d.scene.setting());
+        assertFalse(d.objects.isEmpty());
+        // OCR reads the sign (head-based, stable on this fixture)
+        assertTrue(
+            d.text.stream().anyMatch(t -> t.string().contains("ARR")),
+            "OCR text: " + d.text
+        );
+        // the relation graph is wired in both directions (the sign attached
+        // to the pole)
+        CactusRelation attached = d.relations.stream()
+            .filter(r -> "attached_to".equals(r.predicate()))
+            .findFirst()
+            .orElseThrow();
+        assertNotNull(attached.subject());
+        assertNotNull(attached.object());
+        assertTrue(attached.subject().relations().contains(attached));
+        assertNotNull(d.reasoning);
+    }
+
+    @Test
+    void embedReturnsNativeDimension() throws Exception {
+        float[] embedding = Cactus.embed("hello world", null);
+        assertEquals(3072, embedding.length);
+        boolean anyNonZero = false;
+        for (float v : embedding) {
+            anyNonZero |= v != 0f;
+        }
+        assertTrue(anyNonZero);
+    }
+
+}
