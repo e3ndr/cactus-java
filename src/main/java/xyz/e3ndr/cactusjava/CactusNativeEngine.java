@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -45,6 +47,11 @@ import lombok.NonNull;
  *       Vulkan-style two-phase pattern).</li>
  *   <li>{@code cactus_models} returns the loaded-modality bitmask
  *       ({@link CactusModality}).</li>
+ *   <li>{@code cactus_init} returns the prefix token count (positive on
+ *       success).</li>
+ *   <li>Out buffers for the output functions start at 64 KiB (the upstream
+ *       Python reference client's default) and grow to the exact required
+ *       size when the runtime reports the buffer too small.</li>
  * </ul>
  *
  * @deprecated This exposes the native interface for Cactus. Use {@link Cactus}
@@ -132,6 +139,61 @@ public final class CactusNativeEngine {
     }
 
     /**
+     * Default out buffer size for the output functions: 64 KiB — the same
+     * default the upstream Python reference client uses
+     * ({@code 1 << 16} in {@code cactus/runtime.py}).
+     */
+    private static final int OUTPUT_BUFFER_BYTES = 64 * 1024;
+
+    /**
+     * The verified 4.2.2 too-small buffer error carries the exact required
+     * byte count (including the NUL): {@code "output buffer is too small:
+     * 106 bytes needed"}. The embedding variant
+     * ({@code "embedding output buffer is too small"}) has no count and does
+     * not match; {@link #cactusEmbed} sizes exactly instead.
+     */
+    private static final Pattern TOO_SMALL_PATTERN =
+        Pattern.compile("output buffer is too small: (\\d+) bytes needed");
+
+    /**
+     * Runs a native output function with the default out buffer and, when the
+     * runtime reports the buffer too small, reallocates to exactly the
+     * required size and retries once.
+     */
+    private static @NonNull String callOutput(@NonNull OutputCall call) throws CactusException {
+        byte[] buffer = new byte[OUTPUT_BUFFER_BYTES];
+        int rc = call.invoke(buffer);
+        if (rc < 0) {
+            Integer needed = parseNeededBytes(FFI.cactus_last_error());
+            if (needed != null && needed > buffer.length) {
+                buffer = new byte[needed];
+                rc = call.invoke(buffer);
+            }
+            check(rc);
+        }
+        return decodeNullTerminated(buffer);
+    }
+
+    /**
+     * Extracts the required byte count from the runtime's too-small buffer
+     * error, or {@code null} when the error carries no count.
+     */
+    static @Nullable Integer parseNeededBytes(@Nullable String error) {
+        if (error == null) {
+            return null;
+        }
+        Matcher matcher = TOO_SMALL_PATTERN.matcher(error);
+        return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
+    }
+
+    /**
+     * One native output-function invocation over a caller-provided buffer.
+     */
+    private interface OutputCall {
+        int invoke(@NonNull byte[] out);
+    }
+
+    /**
      * Loads a {@code .cact} model bundle from an in-memory byte array.
      *
      * @param  cact            raw {@code .cact} bundle bytes
@@ -207,9 +269,7 @@ public final class CactusNativeEngine {
         /* JsonArray */ @NonNull String toolsJson,
         /* JsonArray */ @NonNull String callsJson
     ) throws CactusException {
-        byte[] buffer = new byte[1024 * 1024];
-        check(FFI.cactus_render(systemPrompt, toolsJson, callsJson, buffer, buffer.length));
-        return decodeNullTerminated(buffer);
+        return callOutput(out -> FFI.cactus_render(systemPrompt, toolsJson, callsJson, out, out.length));
     }
 
     /**
@@ -230,9 +290,7 @@ public final class CactusNativeEngine {
         @Nullable float[] pcm,
         int maxNewTokens
     ) throws CactusException {
-        byte[] buffer = new byte[1024 * 1024];
-        check(FFI.cactus_complete(input, pcm, pcm == null ? 0 : pcm.length, maxNewTokens, buffer, buffer.length));
-        return decodeNullTerminated(buffer);
+        return callOutput(out -> FFI.cactus_complete(input, pcm, pcm == null ? 0 : pcm.length, maxNewTokens, out, out.length));
     }
 
     /**
@@ -288,9 +346,7 @@ public final class CactusNativeEngine {
         @Nullable String keywords,
         boolean wordTimestamps
     ) throws CactusException {
-        byte[] buffer = new byte[1024 * 1024];
-        check(FFI.cactus_transcribe(pcm, pcm.length, language, keywords, wordTimestamps ? 1 : 0, buffer, buffer.length));
-        return decodeNullTerminated(buffer);
+        return callOutput(out -> FFI.cactus_transcribe(pcm, pcm.length, language, keywords, wordTimestamps ? 1 : 0, out, out.length));
     }
 
     /**
@@ -310,9 +366,7 @@ public final class CactusNativeEngine {
         @Nullable String language,
         @Nullable String keywords
     ) throws CactusException {
-        byte[] buffer = new byte[65536];
-        check(FFI.cactus_stream_transcribe_process(pcm, pcm.length, language, keywords, buffer, buffer.length));
-        return decodeNullTerminated(buffer);
+        return callOutput(out -> FFI.cactus_stream_transcribe_process(pcm, pcm.length, language, keywords, out, out.length));
     }
 
     /**
@@ -324,9 +378,7 @@ public final class CactusNativeEngine {
      */
     @Deprecated
     public static @NonNull String cactusStreamTranscribeStop() throws CactusException {
-        byte[] buffer = new byte[65536];
-        check(FFI.cactus_stream_transcribe_stop(buffer, buffer.length));
-        return decodeNullTerminated(buffer);
+        return callOutput(out -> FFI.cactus_stream_transcribe_stop(out, out.length));
     }
 
     /**
@@ -352,9 +404,7 @@ public final class CactusNativeEngine {
         @Nullable String language,
         @Nullable String keywords
     ) throws CactusException {
-        byte[] buffer = new byte[1024 * 1024];
-        check(FFI.cactus_describe(rgb, width, height, optionsJson, language, keywords, buffer, buffer.length));
-        return decodeNullTerminated(buffer);
+        return callOutput(out -> FFI.cactus_describe(rgb, width, height, optionsJson, language, keywords, out, out.length));
     }
 
     /**
