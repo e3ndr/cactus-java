@@ -5,6 +5,7 @@ import java.util.Map;
 
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.AllArgsConstructor;
+import xyz.e3ndr.cactusjava.util.NoNullSerializer;
 
 /**
  * The JSON-schema object for a tool's arguments (the {@code parameters}

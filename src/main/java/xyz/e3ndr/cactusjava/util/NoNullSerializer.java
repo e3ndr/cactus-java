@@ -1,4 +1,4 @@
-package xyz.e3ndr.cactusjava.types;
+package xyz.e3ndr.cactusjava.util;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;

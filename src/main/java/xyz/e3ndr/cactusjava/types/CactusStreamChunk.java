@@ -1,5 +1,7 @@
 package xyz.e3ndr.cactusjava.types;
 
+import java.util.List;
+
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.NoArgsConstructor;
 
@@ -23,7 +25,7 @@ public final class CactusStreamChunk {
     public final String text = null;
 
     /** word timestamps for the finalized text */
-    public final java.util.List<CactusWord> words = null;
+    public final List<CactusWord> words = null;
 
     /** the in-flight tail that has not been finalized yet */
     public final String pending = null;

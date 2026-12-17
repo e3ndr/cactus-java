@@ -1,5 +1,7 @@
 package xyz.e3ndr.cactusjava.types;
 
+import java.util.List;
+
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.NoArgsConstructor;
 
@@ -11,12 +13,12 @@ import lombok.NoArgsConstructor;
 public final class CactusValidation {
 
     /** ungrounded claims flagged by the validator */
-    public final java.util.List<String> ungrounded = null;
+    public final List<String> ungrounded = null;
 
     /** whether a negation rule fired */
     public final Boolean negation = null;
 
     /** the validation rules that applied */
-    public final java.util.List<String> rules = null;
+    public final List<String> rules = null;
 
 }

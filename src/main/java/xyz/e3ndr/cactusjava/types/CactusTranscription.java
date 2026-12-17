@@ -1,6 +1,6 @@
 package xyz.e3ndr.cactusjava.types;
 
-import org.jetbrains.annotations.Nullable;
+import java.util.List;
 
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.NoArgsConstructor;
@@ -29,7 +29,7 @@ public final class CactusTranscription {
     public final String language = null;
 
     /** per-word timestamps, or {@code null} when not requested */
-    public final java.util.List<CactusWord> words = null;
+    public final List<CactusWord> words = null;
 
     /** time to first token in milliseconds */
     public final Double ttft_ms = null;

@@ -1,5 +1,7 @@
 package xyz.e3ndr.cactusjava.types;
 
+import java.util.List;
+
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.NoArgsConstructor;
 
@@ -42,10 +44,10 @@ public final class CactusCompletion {
     public final String reason = null;
 
     /** validated tool calls emitted by the model */
-    public final java.util.List<CactusToolCall> function_calls = null;
+    public final List<CactusToolCall> function_calls = null;
 
     /** tool calls the validator suppressed */
-    public final java.util.List<CactusToolCall> suppressed_calls = null;
+    public final List<CactusToolCall> suppressed_calls = null;
 
     /** the model's reasoning trace, or {@code null} */
     public final String reasoning = null;

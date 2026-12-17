@@ -1,7 +1,11 @@
 package xyz.e3ndr.cactusjava.types;
 
+import java.util.List;
+
+import co.casterlabs.rakurai.json.Rson;
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.AllArgsConstructor;
+import xyz.e3ndr.cactusjava.util.NoNullSerializer;
 
 /**
  * A tool definition for {@code cactus_init} / {@code cactus_render} (an
@@ -41,7 +45,7 @@ public final class CactusTool {
      *         {@code tools_json} wire shape)
      */
     public String toJsonArray() {
-        return co.casterlabs.rakurai.json.Rson.DEFAULT.toJson(java.util.List.of(this)).toString();
+        return Rson.DEFAULT.toJson(List.of(this)).toString();
     }
 
 }

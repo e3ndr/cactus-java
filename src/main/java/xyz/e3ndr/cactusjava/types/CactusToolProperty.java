@@ -6,6 +6,7 @@ import java.util.Map;
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import co.casterlabs.rakurai.json.annotating.JsonField;
 import lombok.AllArgsConstructor;
+import xyz.e3ndr.cactusjava.util.NoNullSerializer;
 
 /**
  * A single argument property within a {@link CactusToolParameters} schema

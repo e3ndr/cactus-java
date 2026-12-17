@@ -4,6 +4,7 @@ import java.util.Map;
 
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.AllArgsConstructor;
+import xyz.e3ndr.cactusjava.util.NoNullSerializer;
 
 /**
  * A tool call within a rendered/validated payload (an element of the native
