@@ -2,6 +2,7 @@ package xyz.e3ndr.cactusjava;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,6 +74,15 @@ class CactusNativeEngineTest {
     @Test
     void resetDoesNotThrow() {
         assertDoesNotThrow(CactusNativeEngine::cactusReset);
+    }
+
+    @Test
+    void tooSmallBufferErrorParsesExactCount() {
+        assertEquals(
+            Integer.valueOf(106),
+            CactusNativeEngine.parseNeededBytes("output buffer is too small: 106 bytes needed"));
+        assertNull(CactusNativeEngine.parseNeededBytes("embedding output buffer is too small"));
+        assertNull(CactusNativeEngine.parseNeededBytes(null));
     }
 
 }
