@@ -11,6 +11,12 @@ import org.jetbrains.annotations.Nullable;
 
 import co.casterlabs.rakurai.json.Rson;
 import co.casterlabs.rakurai.json.serialization.JsonParseException;
+import xyz.e3ndr.cactusjava.types.CactusCompletion;
+import xyz.e3ndr.cactusjava.types.CactusRenderResult;
+import xyz.e3ndr.cactusjava.types.CactusStreamChunk;
+import xyz.e3ndr.cactusjava.types.CactusTool;
+import xyz.e3ndr.cactusjava.types.CactusToolCall;
+import xyz.e3ndr.cactusjava.types.CactusTranscription;
 import lombok.NonNull;
 
 /**

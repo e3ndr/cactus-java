@@ -41,10 +41,12 @@ The official client's worker (`cactus/_worker.py`) uses the same flat 14-functio
 - Embed is two-phase: `dim = cactus_embed(text, None, 0, None, 0)`, then the real call; `code != dim` = error.
 - Default out buffer = `1 << 16` (64 KiB, `cactus/runtime.py`).
 
-## Rson gotchas (for the typed models)
+## Rson patterns (canonical shapes, verified 2026-12-17)
+- Fields are named to match the wire (snake_case where the wire is); `@JsonClass(exposeAll = true)` binds them without per-field annotations. `@JsonField("wire_name")` exists only for name overrides — the one live case is the `enum` JSON keyword, which maps to an `enumValues` field.
+- **Response types** (deserialized from engine output): `public final <Boxed> field = null;` + `@JsonClass(exposeAll = true)` + lombok `@NoArgsConstructor` — Rson reflectively overrides the final fields after no-arg instantiation (boxed types are required for this to work). No getters.
+- **User types** (constructed by callers, serialized for the engine): bare `public final` fields + lombok `@AllArgsConstructor` + `@JsonClass(exposeAll = true, unsafeInstantiation = true, serializer = NoNullSerializer.class)` — no no-arg constructor; `unsafeInstantiation` also allows deserialization into the type if wanted.
+- **Null omission is mandatory on the user-type wire shape:** the engine's schema validator rejects explicit nulls (verified error: `parameter <name> of <tool> has properties that are not an object`, triggered by `"properties": null`). `NoNullSerializer` (in `types/`) exposes every non-null field — honoring a field's `@JsonField` wire-name override — and omits nulls; Rson has no built-in null-skip config (verified against the jar: the Builder only carries tab character + type resolvers).
 - `Rson.DEFAULT`; `toJson(T).toString()` = compact JSON; `fromJson(String, Class)` throws `JsonParseException` (validation exceptions extend it — single catch site in `Cactus.parse`).
-- Field binding: a field binds when it is `@JsonField`-annotated, **or** when the class declares `@JsonClass(exposeAll = true)` (then no per-field annotation is needed). `@JsonField("wire_name")` overrides the serialized name (e.g. a pascal field as snake_case); `@JsonClass` also carries `exposeSuper`, `unsafeInstantiation`, and `serializer` (verified against the Rson jar). The models in this repo keep explicit `@JsonField` on every field (verified working; keeps any name override local to the field).
-- Rson requires a no-arg constructor — the typed models are plain classes with `@JsonField` fields + getters, **not records**.
 
 ## Architecture
 Keep the low-level FFI surface cleanly separated from the public Java API:
@@ -83,7 +85,7 @@ Defined in `pom.xml`:
   - `CactusNativeEngine.java` — 1:1 wrapper over `cactus.h` + nested JNA `FFI` interface + native loader
   - `CactusException.java` — checked `Exception` (`@StandardException`)
   - `CactusModality.java` — modality bitmask enum (`CACTUS_TEXT`/`CACTUS_SPEECH`/`CACTUS_VISION`)
-  - Typed JSON models (Rson, `@JsonField`-mapped; Rson requires a no-arg constructor per class, so these are classes, not records): `CactusTranscription`/`CactusWord`/`CactusStreamChunk` (speech) · `CactusTool`/`CactusToolCall`/`CactusCompletion`/`CactusValidation`/`CactusRenderResult` (text/agent)
+  - `types/` subpackage — the pure-data Rson models (no logic of their own; shapes in the Rson patterns section): response types `CactusTranscription`/`CactusWord`/`CactusStreamChunk`/`CactusCompletion`/`CactusValidation`/`CactusRenderResult` · user types `CactusTool`/`CactusToolCall`/`CactusToolParameters`/`CactusToolProperty` (fully typed tool schemas — no bare `JsonObject` holes) + the `NoNullSerializer` they serialize through
 - `src/main/resources/natives/<os>-<arch>/` — Bundled native shared libraries (unfiltered)
 - `src/test/java/` — Integration tests (native load + transcription + tool-calling paths against the bundled models in `src/test/resources/models/`, incl. the `phrase.f32.wav` TTS fixture)
 - `scripts/update_natives.py` — Downloads and extracts all platform wheels from HuggingFace (`cactus_runtime`) into `src/main/resources/natives/`, fetches the 3 pinned model repos, and updates `scripts/cactus.h`; **exits non-zero on partial fetches** (fail loudly, never an incomplete tree)
@@ -95,5 +97,5 @@ Defined in `pom.xml`:
 
 ## Build & Verification
 - Compile: `mvn compile`
-- **Test gate (this box):** `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -B -ntp test` — the box's default JDK 25 breaks the Java 21 target; dependencies resolve from `repo.casterlabs.co/maven`. 15 integration tests against the bundled 4.2.2 natives + models: native load + modality mask, one-shot and streaming transcription with the TTS fixture (word timestamps), tool render + complete, 3072-dim embedding, error-path pins (init-not-called, embed-on-speech-only, too-small error parsing).
+- **Test gate (this box):** `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -B -ntp test` — the box's default JDK 25 breaks the Java 21 target; dependencies resolve from `repo.casterlabs.co/maven`. 15 integration tests against the bundled 4.2.2 natives + models: native load + modality mask, one-shot and streaming transcription with the TTS fixture (word timestamps), tool render + complete, 3072-dim embedding, error-path pins (init-not-called, embed-on-speech-only, too-small error parsing) · plus 4 pure-Rson type tests (`CactusTypesTest`, no native): user-type serialization with the fully typed parameters, the `enum` wire-keyword override, envelope deserialization into final fields, and unsafe-instantiation deserialization of user types — 19 tests total.
 - Package (builds `-original` jar, shaded jar, and `-sources` jar): `mvn package`
