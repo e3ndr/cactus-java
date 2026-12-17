@@ -125,6 +125,10 @@ public final class CactusNativeEngine {
     private static int check(int rc) throws CactusException {
         if (rc < 0) {
             String err = FFI.cactus_last_error();
+            Integer needed = parseNeededBytes(err);
+            if (needed != null) {
+                throw new BufferSizeException(needed);
+            }
             throw new CactusException((err == null || err.isEmpty()) ? "Unknown error" : err);
         }
         return rc;
@@ -156,20 +160,26 @@ public final class CactusNativeEngine {
         Pattern.compile("output buffer is too small: (\\d+) bytes needed");
 
     /**
-     * Runs a native output function with the default out buffer and, when the
-     * runtime reports the buffer too small, reallocates to exactly the
-     * required size and retries once.
+     * Runs a native output function with the default out buffer. When the
+     * runtime rejects the buffer as too small, {@link #check(int)} surfaces
+     * the exact required byte count as the internal
+     * {@link BufferSizeException}; it is caught here to resize exactly and
+     * retry. {@link BufferSizeException} never leaves this class — a failure
+     * persisting after the exact-size retry is converted to a
+     * {@link CactusException}.
      */
     private static @NonNull String callOutput(@NonNull OutputCall call) throws CactusException {
         byte[] buffer = new byte[OUTPUT_BUFFER_BYTES];
-        int rc = call.invoke(buffer);
-        if (rc < 0) {
-            Integer needed = parseNeededBytes(FFI.cactus_last_error());
-            if (needed != null && needed > buffer.length) {
-                buffer = new byte[needed];
-                rc = call.invoke(buffer);
+        try {
+            try {
+                check(call.invoke(buffer));
+            } catch (BufferSizeException resize) {
+                buffer = new byte[resize.needed()];
+                check(call.invoke(buffer));
             }
-            check(rc);
+        } catch (BufferSizeException persisting) {
+            String err = FFI.cactus_last_error();
+            throw new CactusException((err == null || err.isEmpty()) ? "Unknown error" : err);
         }
         return decodeNullTerminated(buffer);
     }
@@ -184,6 +194,25 @@ public final class CactusNativeEngine {
         }
         Matcher matcher = TOO_SMALL_PATTERN.matcher(error);
         return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
+    }
+
+    /**
+     * Internal resize signal — never escapes this class. Carries the exact
+     * buffer byte count extracted from the runtime's too-small error; catch
+     * sites resize and retry, and any unhandled instance is converted to a
+     * {@link CactusException} before it can leave the engine.
+     */
+    private static final class BufferSizeException extends RuntimeException {
+        private final int needed;
+
+        private BufferSizeException(int needed) {
+            super(null, null, false, false);
+            this.needed = needed;
+        }
+
+        private int needed() {
+            return needed;
+        }
     }
 
     /**
