@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Fetch native libraries from cactus_runtime (HuggingFace) wheels into
-src/main/resources/natives/<platform>/.
+"""Fetch the cactus_runtime (HuggingFace) native libraries + reference header
+into src/main/resources/natives/<platform>/ and scripts/cactus.h, and the
+bundled .cact test models (from the separate Cactus-Compute/<model> repos)
+into src/test/resources/models/.
+
+Exits non-zero if any fetch fails, so a partial update is never silent.
 """
 
 import pathlib
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -51,8 +56,9 @@ def extract_libs(whl_path: pathlib.Path, out_dir: pathlib.Path) -> None:
             print(f"  -> {dest.relative_to(ROOT)} ({dest.stat().st_size:,} bytes)")
 
 
-def fetch_cactus_runtime(tmp: pathlib.Path) -> None:
+def fetch_cactus_runtime(tmp: pathlib.Path) -> list[str]:
     print(f"Fetching cactus_runtime {RUNTIME_VERSION} wheels from HuggingFace...")
+    failures: list[str] = []
     for tag, plat_dir in RUNTIME_TAGS.items():
         fname = f"cactus_runtime-{RUNTIME_VERSION}-py3-none-{tag}.whl"
         url = f"{RUNTIME_BASE}/{fname}"
@@ -62,7 +68,10 @@ def fetch_cactus_runtime(tmp: pathlib.Path) -> None:
             urllib.request.urlretrieve(url, whl)
             extract_libs(whl, NATIVES_DIR / plat_dir)
         except urllib.error.HTTPError as exc:
-            print(f"  failed ({exc.code}): {fname}")
+            msg = f"failed ({exc.code}): {fname}"
+            failures.append(msg)
+            print(f"  {msg}")
+    return failures
 
 
 def fetch_cactus_header() -> None:
@@ -72,22 +81,35 @@ def fetch_cactus_header() -> None:
     print(f"  -> {dest.relative_to(ROOT)} ({dest.stat().st_size:,} bytes)")
 
 
-def fetch_test_models() -> None:
+def fetch_test_models() -> list[str]:
     TEST_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     print("Fetching .cact models into src/test/resources/models/...")
+    failures: list[str] = []
     for fname, url in MODELS.items():
         dest = TEST_MODELS_DIR / fname
-        print(f"  downloading {fname}")
-        urllib.request.urlretrieve(url, dest)
-        print(f"  -> {dest.relative_to(ROOT)} ({dest.stat().st_size:,} bytes)")
+        try:
+            print(f"  downloading {fname}")
+            urllib.request.urlretrieve(url, dest)
+            print(f"  -> {dest.relative_to(ROOT)} ({dest.stat().st_size:,} bytes)")
+        except urllib.error.HTTPError as exc:
+            msg = f"failed ({exc.code}): {fname}"
+            failures.append(msg)
+            print(f"  {msg}")
+    return failures
 
 
 def main() -> None:
     fetch_cactus_header()
+    failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="cactus-wheels-") as tmp_str:
         tmp = pathlib.Path(tmp_str)
-        fetch_cactus_runtime(tmp)
-    fetch_test_models()
+        failures += fetch_cactus_runtime(tmp)
+    failures += fetch_test_models()
+    if failures:
+        print(f"\n{len(failures)} fetch(es) failed - the tree is INCOMPLETE:")
+        for failure in failures:
+            print(f"  {failure}")
+        sys.exit(1)
     print("Done.")
 
 

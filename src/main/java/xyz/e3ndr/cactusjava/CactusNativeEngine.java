@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Arrays;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -26,13 +25,34 @@ import lombok.NonNull;
  * <p>
  * Delegates to {@link FFI} and extracts/loads the bundled {@code libcactus}
  * shared library for the current platform.
- * 
+ *
+ * <p>
+ * <strong>Return-value contract (verified against the 4.2.2 binary):</strong>
+ * <ul>
+ *   <li>{@code cactus_load} returns {@code 0} on success.</li>
+ *   <li>The output functions ({@code cactus_transcribe}, {@code cactus_complete},
+ *       {@code cactus_render}, {@code cactus_describe}, and the streaming
+ *       transcribe calls) return the number of bytes written at return time.
+ *       In 4.2.2 that is the <em>first flush</em>, not necessarily the final
+ *       length (e.g. a full 105-byte result can report 15). The out buffer
+ *       holds the complete null-terminated result when the call returns, so
+ *       the wrappers null-scan the buffer instead of using the return value
+ *       as a length. Negative return values are errors — see
+ *       {@link #cactusLastError()}.</li>
+ *   <li>{@code cactus_embed} returns the embedding dimension (the number of
+ *       floats written to the out buffer); a {@code null} out buffer queries
+ *       the dimension without writing (verified 4.2.2 behavior — the
+ *       Vulkan-style two-phase pattern).</li>
+ *   <li>{@code cactus_models} returns the loaded-modality bitmask
+ *       ({@link CactusModality}).</li>
+ * </ul>
+ *
  * @deprecated This exposes the native interface for Cactus. Use {@link Cactus}
  *             instead, which provides a simpler API.
  */
 @Deprecated
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
-public final class CactusEngine {
+public final class CactusNativeEngine {
     private static final FFI FFI;
 
     static {
@@ -61,7 +81,9 @@ public final class CactusEngine {
             Path primary = extractResource(resourcePath, libName);
             return Native.load(primary.toAbsolutePath().toString(), FFI.class);
         } catch (UnsatisfiedLinkError first) {
-            // On Linux, retry with the musl build if glibc failed to load (or vice versa).
+            // On Linux, retry with the musl build if the glibc build failed to load
+            // (one-way: glibc is primary, musl is the fallback for musl-based distros
+            // such as Alpine). The reverse direction is never attempted.
             if (Platform.osDistribution == OSDistribution.LINUX) {
                 String muslResource = "/natives/linux-musl-" + arch + "/" + libName;
                 try {
@@ -76,7 +98,7 @@ public final class CactusEngine {
     }
 
     private static Path extractResource(String resourcePath, String libName) {
-        try (InputStream in = CactusEngine.class.getResourceAsStream(resourcePath)) {
+        try (InputStream in = CactusNativeEngine.class.getResourceAsStream(resourcePath)) {
             if (in == null) {
                 throw new UnsatisfiedLinkError("Bundled native library not found at classpath resource: " + resourcePath);
             }
@@ -350,9 +372,14 @@ public final class CactusEngine {
         @Nullable String input,
         @Nullable float[] pcm
     ) throws CactusException {
-        float[] buffer = new float[4096];
-        int dim = check(FFI.cactus_embed(input, pcm, pcm == null ? 0 : pcm.length, buffer, buffer.length));
-        return Arrays.copyOf(buffer, Math.min(dim, buffer.length));
+        // Two-phase (verified 4.2.2 contract): a NULL out buffer queries the
+        // embedding dimension without writing; a too-small buffer fails with
+        // "embedding output buffer is too small". Query first, then allocate
+        // exactly — no fixed capacity ceiling.
+        int dim = check(FFI.cactus_embed(input, pcm, pcm == null ? 0 : pcm.length, null, 0));
+        float[] buffer = new float[dim];
+        check(FFI.cactus_embed(input, pcm, pcm == null ? 0 : pcm.length, buffer, buffer.length));
+        return buffer;
     }
 
     @Deprecated
