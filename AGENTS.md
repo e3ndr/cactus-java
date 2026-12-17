@@ -33,7 +33,7 @@ The official client's worker (`cactus/_worker.py`) uses the same flat 14-functio
 
 ## Rson gotchas (for the typed models)
 - `Rson.DEFAULT`; `toJson(T).toString()` = compact JSON; `fromJson(String, Class)` throws `JsonParseException` (validation exceptions extend it — single catch site in `Cactus.parse`).
-- Only `@JsonField`-annotated fields bind — every mapped field needs the annotation, even name-identical ones; unannotated fields read null and are not serialized.
+- Field binding: a field binds when it is `@JsonField`-annotated, **or** when the class declares `@JsonClass(exposeAll = true)` (then no per-field annotation is needed). `@JsonField("wire_name")` overrides the serialized name (e.g. a pascal field as snake_case); `@JsonClass` also carries `exposeSuper`, `unsafeInstantiation`, and `serializer` (verified against the Rson jar). The models in this repo keep explicit `@JsonField` on every field (verified working; keeps any name override local to the field).
 - Rson requires a no-arg constructor — the typed models are plain classes with `@JsonField` fields + getters, **not records**.
 
 ## Architecture
