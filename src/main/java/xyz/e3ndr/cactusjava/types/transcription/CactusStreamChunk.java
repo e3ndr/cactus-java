@@ -5,6 +5,7 @@ import java.util.List;
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import co.casterlabs.rakurai.json.annotating.JsonField;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 /**
  * Partial state of a streaming transcription session, as returned by
@@ -17,6 +18,7 @@ import lombok.NoArgsConstructor;
  * {"text":"...","words":[...],"pending":"...","language":"en","received":2.89,"pass_ms":133.7}
  *           </pre>
  */
+@ToString
 @JsonClass(exposeAll = true)
 @NoArgsConstructor
 public final class CactusStreamChunk {
@@ -25,6 +27,7 @@ public final class CactusStreamChunk {
     public final String text = null;
 
     /** word timestamps for the finalized text */
+    @ToString.Exclude
     public final List<CactusWord> words = null;
 
     /** the in-flight tail that has not been finalized yet */

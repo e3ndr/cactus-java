@@ -2,10 +2,12 @@ package xyz.e3ndr.cactusjava.types.transcription;
 
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 /**
  * A single word with its timestamp and confidence.
  */
+@ToString
 @JsonClass(exposeAll = true)
 @NoArgsConstructor
 public final class CactusWord {
