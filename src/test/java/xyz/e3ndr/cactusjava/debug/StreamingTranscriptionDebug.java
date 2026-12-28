@@ -1,8 +1,12 @@
-package xyz.e3ndr.cactusjava;
+package xyz.e3ndr.cactusjava.debug;
 
 import java.io.IOException;
 
-import xyz.e3ndr.cactusjava.test.ModelLoader;
+import xyz.e3ndr.cactusjava.Cactus;
+import xyz.e3ndr.cactusjava.CactusException;
+import xyz.e3ndr.cactusjava.CactusTranscriber;
+import xyz.e3ndr.cactusjava.util.ModelLoader;
+import xyz.e3ndr.cactusjava.util.WavFixture;
 
 public class StreamingTranscriptionDebug {
 
@@ -21,7 +25,7 @@ public class StreamingTranscriptionDebug {
                 int len = Math.min(16000, sample.length - i);
                 System.arraycopy(sample, i, buffer, 0, len);
 
-                System.out.println(session.process(buffer, buffer.length));
+                System.out.println(session.process(buffer, len));
             }
 
             System.out.println(session.stop());

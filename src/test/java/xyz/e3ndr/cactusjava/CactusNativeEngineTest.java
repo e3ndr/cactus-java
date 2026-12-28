@@ -11,7 +11,8 @@ import java.util.Arrays;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import xyz.e3ndr.cactusjava.test.ModelLoader;
+import xyz.e3ndr.cactusjava.util.ModelLoader;
+import xyz.e3ndr.cactusjava.util.WavFixture;
 
 /**
  * Integration tests for the low-level {@link CactusNativeEngine} against the

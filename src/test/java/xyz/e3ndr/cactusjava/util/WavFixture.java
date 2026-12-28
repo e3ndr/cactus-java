@@ -1,4 +1,4 @@
-package xyz.e3ndr.cactusjava;
+package xyz.e3ndr.cactusjava.util;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -9,11 +9,9 @@ import java.nio.ByteOrder;
  * Loads 16 kHz mono float32 WAV fixtures from the test classpath
  * ({@code /models/<name>}).
  */
-final class WavFixture {
+public class WavFixture {
 
-    private WavFixture() {}
-
-    static float[] readF32(String name) throws IOException {
+    public static float[] readF32(String name) throws IOException {
         try (InputStream in = WavFixture.class.getResourceAsStream("/" + name)) {
             if (in == null) {
                 throw new IOException("Test fixture not found on classpath: /" + name);

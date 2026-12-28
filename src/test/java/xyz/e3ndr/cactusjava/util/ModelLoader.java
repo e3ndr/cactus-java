@@ -1,4 +1,4 @@
-package xyz.e3ndr.cactusjava.test;
+package xyz.e3ndr.cactusjava.util;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -10,9 +10,7 @@ import xyz.e3ndr.cactusjava.CactusException;
  * Test helper for loading the bundled {@code .cact} models from the test
  * classpath ({@code /models/<name>}).
  */
-public final class ModelLoader {
-
-    private ModelLoader() {}
+public class ModelLoader {
 
     /**
      * @param  name        model file name (e.g. {@code whistle.cact})

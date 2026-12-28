@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -19,7 +20,6 @@ import org.junit.jupiter.api.Test;
 
 import co.casterlabs.rakurai.json.Rson;
 import co.casterlabs.rakurai.json.element.JsonObject;
-import xyz.e3ndr.cactusjava.test.ModelLoader;
 import xyz.e3ndr.cactusjava.types.chat.CactusTool;
 import xyz.e3ndr.cactusjava.types.chat.CactusTurn;
 import xyz.e3ndr.cactusjava.types.description.CactusDescribeOptions;
@@ -27,6 +27,8 @@ import xyz.e3ndr.cactusjava.types.description.CactusRelation;
 import xyz.e3ndr.cactusjava.types.description.CactusSceneDescription;
 import xyz.e3ndr.cactusjava.types.transcription.CactusStreamChunk;
 import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
+import xyz.e3ndr.cactusjava.util.ModelLoader;
+import xyz.e3ndr.cactusjava.util.WavFixture;
 
 /**
  * Integration tests for the idiomatic {@link Cactus} wrapper against the
@@ -86,6 +88,49 @@ class CactusTest {
             assertNotNull(stop);
             assertFalse(stop.text.isEmpty());
             assertFalse(stop.words.isEmpty());
+        }
+    }
+
+    @Test
+    void rollingPreviewIsIndependentOfInputChunking() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
+        String wholePreview;
+        CactusTranscription wholeFinal;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, false)) {
+            assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, -1));
+            assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, pcm.length + 1));
+            wholePreview = transcriber.process(pcm, pcm.length);
+            assertNotNull(wholePreview);
+            assertFalse(wholePreview.isEmpty());
+            wholeFinal = transcriber.stop();
+            assertNotNull(wholeFinal);
+            assertNull(wholeFinal.words);
+            assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
+        }
+
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
+            float[] chunk = new float[rate];
+            String preview = null;
+            for (int offset = 0; offset < pcm.length; offset += rate) {
+                int length = Math.min(rate, pcm.length - offset);
+                System.arraycopy(pcm, offset, chunk, 0, length);
+                String update = transcriber.process(chunk, length);
+                if (offset == 0) {
+                    assertNull(update);
+                }
+                if (update != null) {
+                    preview = update;
+                }
+                Arrays.fill(chunk, 0f); // callers may reuse their input buffer
+            }
+            assertEquals(wholePreview, preview);
+            assertNull(transcriber.process(chunk, 0));
+            CactusTranscription result = transcriber.stop();
+            assertNotNull(result);
+            assertEquals(wholeFinal.text, result.text);
+            assertNotNull(result.words);
         }
     }
 
