@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -27,6 +29,7 @@ import xyz.e3ndr.cactusjava.types.description.CactusRelation;
 import xyz.e3ndr.cactusjava.types.description.CactusSceneDescription;
 import xyz.e3ndr.cactusjava.types.transcription.CactusStreamChunk;
 import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
+import xyz.e3ndr.cactusjava.types.transcription.CactusWord;
 import xyz.e3ndr.cactusjava.util.ModelLoader;
 import xyz.e3ndr.cactusjava.util.WavFixture;
 
@@ -133,6 +136,71 @@ class CactusTest {
             assertEquals(wholeFinal.text, result.text);
             assertNotNull(result.words);
         }
+    }
+
+    @Test
+    void trickPreviewLeftEdgeGuard() throws Exception {
+        // the previous window clipped "brown" at its right edge
+        List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
+        owned.add(new CactusTrickTranscriber.OwnedWord(3.0, "brow"));
+
+        // the next window starts mid-word: the engine emits the clipped tail at local ~0 — it must not replace the full copy
+        CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.02)), 3.0);
+        assertEquals(1, owned.size());
+        assertEquals("brow", owned.get(0).word);
+
+        // a later window that sees the word whole (not clipped) does replace
+        CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("brown", 0.1)), 3.0);
+        assertEquals("brown", owned.get(0).word);
+
+        // a clipped tail trailing the owned word by <= BACK_S is the same word — absorbed, not inserted
+        CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.01)), 3.5);
+        assertEquals(1, owned.size());
+
+        // a clipped tail with nothing recent behind it is a legitimate new word
+        CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("fox", 0.02)), 4.0);
+        assertEquals(2, owned.size());
+        assertEquals("fox", owned.get(1).word);
+    }
+
+    @Test
+    void trickPreviewRenderCollapsesFalseStartDups() {
+        // a false start re-utters the word: same letters within BACK_S -> collapsed, first copy's text wins
+        List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "repeated"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.28, "Repeated"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "same"));
+        assertEquals("repeated same", CactusTrickTranscriber.renderWords(owned));
+
+        // a legitimate repeat across a real gap (sentence boundary) stays
+        owned = new ArrayList<>();
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(2.0, "The"));
+        assertEquals("the The", CactusTrickTranscriber.renderWords(owned));
+
+        // punctuation-blind: "neither." then "Neither." at the false-start gap
+        owned = new ArrayList<>();
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "neither."));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.32, "Neither."));
+        assertEquals("neither.", CactusTrickTranscriber.renderWords(owned));
+
+        // non-consecutive same word is never collapsed
+        owned = new ArrayList<>();
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.3, "quick"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "the"));
+        assertEquals("the quick the", CactusTrickTranscriber.renderWords(owned));
+    }
+
+    private static CactusWord trickWord(String text, double start) throws Exception {
+        CactusWord word = new CactusWord();
+        Field f = CactusWord.class.getDeclaredField("word");
+        f.setAccessible(true);
+        f.set(word, text);
+        Field s = CactusWord.class.getDeclaredField("start");
+        s.setAccessible(true);
+        s.set(word, start);
+        return word;
     }
 
     @Test
