@@ -5,6 +5,7 @@ import java.util.List;
 import co.casterlabs.rakurai.json.annotating.JsonClass;
 import co.casterlabs.rakurai.json.annotating.JsonField;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 /**
  * Result of a transcription call.
@@ -15,6 +16,7 @@ import lombok.NoArgsConstructor;
  * {"text":"...","language":"en","words":[...]?,"ttft_ms":46.9,"decode_tps":214.4}
  *           </pre>
  */
+@ToString
 @JsonClass(exposeAll = true)
 @NoArgsConstructor
 public final class CactusTranscription {
@@ -25,6 +27,7 @@ public final class CactusTranscription {
     /** the language used for (or detected by) the transcription */
     public final String language = null;
 
+    @ToString.Exclude
     /** per-word timestamps */
     public final List<CactusWord> words = null;
 
