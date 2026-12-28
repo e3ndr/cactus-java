@@ -10,6 +10,10 @@ import xyz.e3ndr.cactusjava.util.WavFixture;
 
 public class StreamingTranscriptionExample {
 
+    // See the deprecation comment in Cactus.startStreamingTranscription() for
+    // reasons why you shouldn't use this version of the API, see
+    // TrickTranscriptionExample.java for the recommended way to do streaming
+    // transcription.
     @SuppressWarnings("deprecation")
     public static void main(String[] args) throws IOException, CactusException {
         final String fixture = "noisy.f32.wav"; // clean or noisy
