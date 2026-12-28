@@ -54,9 +54,9 @@ class CactusNativeEngineTest {
     void streamingSessionFlushes() throws Exception {
         float[] pcm = WavFixture.readF32("phrase.f32.wav");
         int half = pcm.length / 2;
-        String first = CactusNativeEngine.cactusStreamTranscribeProcess(Arrays.copyOf(pcm, half), "en", null);
+        String first = CactusNativeEngine.cactusStreamTranscribeProcess(Arrays.copyOf(pcm, half), half, "en", null);
         assertTrue(first.contains("\"pending\""));
-        CactusNativeEngine.cactusStreamTranscribeProcess(Arrays.copyOfRange(pcm, half, pcm.length), "en", null);
+        CactusNativeEngine.cactusStreamTranscribeProcess(Arrays.copyOfRange(pcm, half, pcm.length), half, "en", null);
         String finalChunk = CactusNativeEngine.cactusStreamTranscribeStop();
         assertTrue(finalChunk.contains("quick brown fox"));
     }

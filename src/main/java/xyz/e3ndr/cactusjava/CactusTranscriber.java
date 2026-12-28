@@ -40,6 +40,8 @@ public class CactusTranscriber implements Closeable {
      *
      * @param  pcm             float32 PCM audio chunk (16 kHz mono, normalized to
      *                         -1..1)
+     * @param  length          the number of samples in the {@code pcm} array to
+     *                         process
      * 
      * @return                 the current streaming state (finalized text, pending
      *                         tail, word timestamps), or {@code null} when the
@@ -49,12 +51,12 @@ public class CactusTranscriber implements Closeable {
      * 
      * @throws CactusException if processing fails
      */
-    public synchronized @Nullable CactusStreamChunk process(@NonNull float[] pcm) throws CactusException {
+    public synchronized @Nullable CactusStreamChunk process(@NonNull float[] pcm, int length) throws CactusException {
         if (!this.running) {
             throw new IllegalStateException("Transcriber is closed!");
         }
 
-        String json = CactusNativeEngine.cactusStreamTranscribeProcess(pcm, this.language, this.keywords);
+        String json = CactusNativeEngine.cactusStreamTranscribeProcess(pcm, length, this.language, this.keywords);
         return parseChunk(json);
     }
 

@@ -399,10 +399,11 @@ public final class CactusNativeEngine {
     @Deprecated
     public static synchronized @NonNull String cactusStreamTranscribeProcess(
         @NonNull float[] pcm,
+        int length,
         @Nullable String language,
         @Nullable String keywords
     ) throws CactusException {
-        return callOutput(out -> FFI.cactus_stream_transcribe_process(pcm, pcm.length, language, keywords, out, out.length));
+        return callOutput(out -> FFI.cactus_stream_transcribe_process(pcm, length, language, keywords, out, out.length));
     }
 
     /**

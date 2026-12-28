@@ -78,10 +78,10 @@ class CactusTest {
         float[] pcm = WavFixture.readF32("phrase.f32.wav");
         int half = pcm.length / 2;
         try (CactusTranscriber transcriber = Cactus.startStreamingTranscription("en", null)) {
-            CactusStreamChunk first = transcriber.process(Arrays.copyOf(pcm, half));
+            CactusStreamChunk first = transcriber.process(Arrays.copyOf(pcm, half), half);
             assertNotNull(first);
             assertFalse(first.pending.isEmpty());
-            transcriber.process(Arrays.copyOfRange(pcm, half, pcm.length));
+            transcriber.process(Arrays.copyOfRange(pcm, half, pcm.length), half);
             CactusStreamChunk stop = transcriber.stop();
             assertNotNull(stop);
             assertFalse(stop.text.isEmpty());
