@@ -8,7 +8,7 @@ import xyz.e3ndr.cactusjava.CactusTranscriber;
 import xyz.e3ndr.cactusjava.util.ModelLoader;
 import xyz.e3ndr.cactusjava.util.WavFixture;
 
-public class StreamingTranscriptionDebug {
+public class StreamingTranscriptionExample {
 
     @SuppressWarnings("deprecation")
     public static void main(String[] args) throws IOException, CactusException {

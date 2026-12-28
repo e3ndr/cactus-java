@@ -9,7 +9,7 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
 import xyz.e3ndr.cactusjava.util.ModelLoader;
 import xyz.e3ndr.cactusjava.util.WavFixture;
 
-public class TrickTranscriptionDebug {
+public class TrickTranscriptionExample {
 
     public static void main(String[] args) throws IOException, CactusException {
         final String fixture = "noisy.f32.wav"; // clean or noisy
