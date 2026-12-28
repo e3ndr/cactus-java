@@ -172,7 +172,7 @@ public final class Cactus {
 
     /**
      * Starts a streaming transcription session. Feed audio with
-     * {@link CactusTranscriber#process(float[])}, then finalize with
+     * {@link CactusTranscriber#process(float[], int)}, then finalize with
      * {@link CactusTranscriber#stop()} (or let try-with-resources close it).
      *
      * <p>

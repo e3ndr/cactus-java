@@ -16,9 +16,9 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusStreamChunk;
  * An active streaming transcription session (Whisper-class models).
  *
  * <p>
- * Feed audio with {@link #process(float[])}, then finalize with {@link #stop()}
- * — or let try-with-resources close the session (an unflushed tail is
- * discarded).
+ * Feed audio with {@link #process(float[], int)}, then finalize with
+ * {@link #stop()} — or let try-with-resources close the session (an unflushed
+ * tail is discarded).
  */
 @SuppressWarnings("deprecation")
 @RequiredArgsConstructor(access = AccessLevel.PROTECTED)
