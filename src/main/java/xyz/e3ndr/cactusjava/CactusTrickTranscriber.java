@@ -64,10 +64,17 @@ public class CactusTrickTranscriber implements Closeable {
      * 
      * @throws CactusException if a preview pass fails; the audio is retained and
      *                         the failed pass will be retried on the next call
+     * 
+     * @throws IndexOutOfBoundsException if {@code length} is out of bounds for
+     *                         {@code pcm}
      */
     public synchronized @Nullable String process(@NonNull float[] pcm, int length) throws CactusException {
         if (!this.running) {
             throw new IllegalStateException("Transcriber is closed!");
+        }
+
+        if (length < 0 || length > pcm.length) {
+            throw new IndexOutOfBoundsException("length out of bounds: " + length);
         }
 
         if (length > 0) {
