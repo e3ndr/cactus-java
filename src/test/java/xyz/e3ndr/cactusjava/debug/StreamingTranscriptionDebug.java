@@ -10,6 +10,7 @@ import xyz.e3ndr.cactusjava.util.WavFixture;
 
 public class StreamingTranscriptionDebug {
 
+    @SuppressWarnings("deprecation")
     public static void main(String[] args) throws IOException, CactusException {
         final String fixture = "noisy.f32.wav"; // clean or noisy
 
@@ -19,10 +20,10 @@ public class StreamingTranscriptionDebug {
         System.out.println("Loaded model, transcribing " + fixture + " (" + sample.length / 16000.0 + "s)");
 
         try (CactusTranscriber session = Cactus.startStreamingTranscription(null, null)) {
-            float[] buffer = new float[16000]; // 1s
+            float[] buffer = new float[16000 * 2/*s*/];
 
-            for (int i = 0; i < sample.length; i += 16000) {
-                int len = Math.min(16000, sample.length - i);
+            for (int i = 0; i < sample.length; i += buffer.length) {
+                int len = Math.min(buffer.length, sample.length - i);
                 System.arraycopy(sample, i, buffer, 0, len);
 
                 System.out.println(session.process(buffer, len));

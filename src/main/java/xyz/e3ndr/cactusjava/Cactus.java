@@ -171,6 +171,34 @@ public final class Cactus {
     }
 
     /**
+     * Begins a streaming transcription session. This version avoids the native
+     * streaming API and instead feeds the normal transcription engine in a rolling
+     * preview fashion, finally committing the final transcription at the end.
+     *
+     * @param  language        BCP-47 language code, or {@code null} to auto-detect
+     * @param  keywords        optional keyword biasing string, or {@code null}
+     * @param  wordTimestamps  {@code true} to request per-word timestamps in the
+     *                         final commit pass
+     * 
+     * @return                 a {@link CactusTrickTranscriber} instance for
+     *                         streaming audio
+     * 
+     * @throws CactusException if the native call fails or if another session is
+     *                         active
+     */
+    public static synchronized CactusTrickTranscriber startTrickTranscription(
+        @Nullable String language,
+        @Nullable String keywords,
+        boolean wordTimestamps
+    ) throws CactusException {
+        if (SESSION_RUNNING.getAndSet(true)) {
+            throw new CactusException("Cannot start a transcription session while another session is active");
+        }
+
+        return new CactusTrickTranscriber(language, keywords, wordTimestamps);
+    }
+
+    /**
      * Starts a streaming transcription session. Feed audio with
      * {@link CactusTranscriber#process(float[], int)}, then finalize with
      * {@link CactusTranscriber#stop()} (or let try-with-resources close it).
@@ -180,14 +208,37 @@ public final class Cactus {
      * singleton): this call fails while a text session is open, and
      * {@link #startSession} fails while a streaming session is running.
      *
-     * @param  language        language code, or {@code null} to auto-detect
-     * @param  keywords        optional keyword biasing string, or {@code null}
+     * @param      language        language code, or {@code null} to auto-detect
+     * @param      keywords        optional keyword biasing string, or {@code null}
      * 
-     * @return                 a {@link CactusTranscriber} instance for streaming
-     *                         audio
+     * @return                     a {@link CactusTranscriber} instance for
+     *                             streaming audio
      * 
-     * @throws CactusException if starting fails (e.g. another session is active)
+     * @deprecated                 It is not recommended to use this method, as it
+     *                             uses the native streaming API. Each chunk call
+     *                             re-encodes the entire uncommitted tail, so
+     *                             per-chunk cost is O(n), where n is the audio fed
+     *                             since the last commit; the engine commits on word
+     *                             agreement at clause stops, not silence, and each
+     *                             commit resets the tail. n is effectively capped
+     *                             at ~30s: past that, the engine windows the tail
+     *                             internally (same regime as the clip transcriber),
+     *                             so the worst case is a linear crawl at a few
+     *                             times real time, not unbounded growth. Per-chunk
+     *                             cost is cheap and roughly linear under ~5-6s of
+     *                             tail, then a steeper climb; cumulative cost per
+     *                             uncommitted segment is O(n^2) (every pass
+     *                             re-decodes the whole tail). Prefer
+     *                             {@link #startTrickTranscription(String, String, boolean)}
+     *                             instead, which uses a rolling preview approach:
+     *                             O(1) per chunk (a fixed 3s window over the
+     *                             stateless clip transcriber) plus one optional
+     *                             O(n) pass over the whole buffer on stop.
+     * 
+     * @throws     CactusException if starting fails (e.g. another session is
+     *                             active)
      */
+    @Deprecated
     public static synchronized CactusTranscriber startStreamingTranscription(@Nullable String language, @Nullable String keywords) throws CactusException {
         if (SESSION_RUNNING.getAndSet(true)) {
             throw new CactusException("Cannot start a transcription session while another session is active");

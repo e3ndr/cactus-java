@@ -75,6 +75,7 @@ class CactusTest {
         assertTrue(t.words.get(0).probability > 0.5);
     }
 
+    @SuppressWarnings("deprecation")
     @Test
     void streamingSessionProducesFinalChunk() throws Exception {
         float[] pcm = WavFixture.readF32("phrase.f32.wav");
