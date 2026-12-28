@@ -32,9 +32,7 @@ public class TrickTranscriptionExample {
                 long took = System.currentTimeMillis() - start;
                 double rate = (len / 16000.0 * 1000.0) / took;
 
-                if (partial == null) {
-                    System.out.printf("Partial (%dms): <null>\n", took); // Rate would be infinite here, so don't print it.
-                } else {
+                if (partial != null) {
                     System.out.printf("Partial (%dms, %.2fx): %s\n", took, rate, partial);
                 }
             }
