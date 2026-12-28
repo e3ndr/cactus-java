@@ -18,14 +18,12 @@ Maven:
     <dependency>
         <groupId>io.github.e3ndr</groupId>
         <artifactId>cactus-java</artifactId>
-        <version>1.0.0</version> <!-- a git tag; a commit SHA works too -->
+        <version>TAG_OR_SHA</version>
     </dependency>
 </dependencies>
 ```
 
-Gradle (Groovy): `implementation 'io.github.e3ndr:cactus-java:1.0.0'` with the `maven { url 'https://jitpack.io' }` repository.
-
-Cut a tag to pin a release (`git tag 1.0.0 && git push --tags`) — until one exists, use a commit SHA as the version.
+Gradle (Groovy): `implementation 'io.github.e3ndr:cactus-java:TAG_OR_SHA'` with the `maven { url 'https://jitpack.io' }` repository.
 
 ## Quick start
 
@@ -46,7 +44,7 @@ try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null,
 }
 ```
 
-The name is honest: the engine never had a streaming mode, it had a re-decode loop. The native streaming session (`startStreamingTranscription`) is **deprecated** — every chunk re-encodes the whole uncommitted tail, so per-chunk cost is O(n) (capped at ~30 s of tail) and climbs steeply past ~5-6 s of unbroken audio. The trick transcriber runs a rolling 3 s preview window over the stateless clip transcriber instead: O(1) per chunk, one O(n) pass on `stop()`. The full cost model — verified on 4.0.0 and 4.2.2, wasm and native — is in [AGENTS.md](AGENTS.md).
+Why the trick: the native streaming session (`startStreamingTranscription`) re-encodes the whole uncommitted tail on every chunk — O(n) per chunk, capped at ~30 s of tail, steep past ~5-6 s of unbroken audio — so it is **deprecated**. The trick transcriber runs a rolling 3 s preview window over the stateless clip transcriber instead: O(1) per chunk, one O(n) pass on `stop()`.
 
 ## Examples
 
@@ -58,4 +56,4 @@ Runnable `main()`s in `src/test/java/xyz/e3ndr/cactusjava/debug/`:
 
 ## The contract
 
-[AGENTS.md](AGENTS.md) is the verified behavior contract: the 14-function quirks, session lifecycle, the streaming cost model, and the Rson wire patterns. Read it before binding anything new.
+[AGENTS.md](AGENTS.md) is the verified behavior contract: the 14-function quirks, session lifecycle, the streaming cost model, and the Rson wire patterns. Read it before building anything new or contributing.
