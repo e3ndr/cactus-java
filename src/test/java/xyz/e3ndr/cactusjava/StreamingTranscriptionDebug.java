@@ -1,0 +1,31 @@
+package xyz.e3ndr.cactusjava;
+
+import java.io.IOException;
+
+import xyz.e3ndr.cactusjava.test.ModelLoader;
+
+public class StreamingTranscriptionDebug {
+
+    public static void main(String[] args) throws IOException, CactusException {
+        final String fixture = "noisy.f32.wav"; // clean or noisy
+
+        float[] sample = WavFixture.readF32(fixture); // 16khz
+        ModelLoader.load("whistle.cact");
+
+        System.out.println("Loaded model, transcribing " + fixture + " (" + sample.length / 16000.0 + "s)");
+
+        try (CactusTranscriber session = Cactus.startStreamingTranscription(null, null)) {
+            float[] buffer = new float[16000]; // 1s
+
+            for (int i = 0; i < sample.length; i += 16000) {
+                int len = Math.min(16000, sample.length - i);
+                System.arraycopy(sample, i, buffer, 0, len);
+
+                System.out.println(session.process(buffer, buffer.length));
+            }
+
+            System.out.println(session.stop());
+        }
+    }
+
+}
