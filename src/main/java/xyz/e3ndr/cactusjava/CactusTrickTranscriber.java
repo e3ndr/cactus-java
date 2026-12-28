@@ -58,7 +58,9 @@ public class CactusTrickTranscriber implements Closeable {
      * The returned text is the entire preview, including its mutable trailing
      * words; it is replaced by the full transcription returned by {@link #stop()}.
      * Consecutive duplicate words — a false start re-uttering the same word —
-     * are collapsed in the returned text; the final transcription is unaffected.
+     * are collapsed in the returned text, rendered as a lowercased,
+     * punctuation-stripped word stream — word identity is the surface the
+     * preview guarantees; the final transcription is unaffected.
      *
      * @param  pcm             audio samples, normalized to -1..1
      * @param  length          number of samples to consume from {@code pcm}
@@ -163,7 +165,8 @@ public class CactusTrickTranscriber implements Closeable {
      * Renders the owned preview as a single string. A word that repeats the
      * previous word — same letters, case and punctuation ignored — within
      * {@link #BACK_S} of its start is a false start re-uttering the word and
-     * is not rendered; the first copy's text wins. The owned list is untouched,
+     * is not rendered; the first copy's text wins. Each rendered word is the preview
+     * form — lowercase with punctuation stripped. The owned list is untouched,
      * so the final transcription is unaffected.
      */
     static String renderWords(@NonNull List<OwnedWord> words) {
@@ -177,8 +180,20 @@ public class CactusTrickTranscriber implements Closeable {
             if (text.length() > 0) {
                 text.append(' ');
             }
-            text.append(word.word);
+            text.append(previewWord(word.word));
             last = word;
+        }
+        return text.toString();
+    }
+
+    /** The preview word form: lowercase with punctuation stripped (letters, digits, apostrophes and hyphens survive). */
+    private static String previewWord(@NonNull String word) {
+        final StringBuilder text = new StringBuilder(word.length());
+        for (int i = 0; i < word.length(); i++) {
+            final char c = Character.toLowerCase(word.charAt(i));
+            if (isWordChar(c) || c == '\'' || c == '\u2019' || c == '-') {
+                text.append(c);
+            }
         }
         return text.toString();
     }

@@ -176,13 +176,13 @@ class CactusTest {
         owned = new ArrayList<>();
         owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
         owned.add(new CactusTrickTranscriber.OwnedWord(2.0, "The"));
-        assertEquals("the The", CactusTrickTranscriber.renderWords(owned));
+        assertEquals("the the", CactusTrickTranscriber.renderWords(owned));
 
         // punctuation-blind: "neither." then "Neither." at the false-start gap
         owned = new ArrayList<>();
         owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "neither."));
         owned.add(new CactusTrickTranscriber.OwnedWord(0.32, "Neither."));
-        assertEquals("neither.", CactusTrickTranscriber.renderWords(owned));
+        assertEquals("neither", CactusTrickTranscriber.renderWords(owned));
 
         // non-consecutive same word is never collapsed
         owned = new ArrayList<>();
@@ -190,6 +190,19 @@ class CactusTest {
         owned.add(new CactusTrickTranscriber.OwnedWord(0.3, "quick"));
         owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "the"));
         assertEquals("the quick the", CactusTrickTranscriber.renderWords(owned));
+    }
+
+    @Test
+    void trickPreviewRenderIsLowercaseWordStream() {
+        // the preview is a word stream: case and sentence punctuation are stripped at render time
+        List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "Hello,"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.4, "world!"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.9, "Don't"));
+        assertEquals("hello world don't", CactusTrickTranscriber.renderWords(owned));
+
+        // the owned list keeps the engine's text — only the render transforms it
+        assertEquals("Hello,", owned.get(0).word);
     }
 
     private static CactusWord trickWord(String text, double start) throws Exception {
