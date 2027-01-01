@@ -16,38 +16,37 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
 import xyz.e3ndr.cactusjava.types.transcription.CactusWord;
 
 /**
- * A streaming transcription session. This version avoids the native
- * streaming API and instead feeds the normal transcription engine in a
- * rolling preview fashion over a bounded local window.
+ * A streaming transcription session. This version avoids the native streaming
+ * API and instead feeds the normal transcription engine in a rolling preview
+ * fashion over a bounded local window.
  *
  * <p>
- * Hybrid preview: a 1 s sliding fast pass puts words on screen within about
- * a second of speech, and a 5 s local window (3 s step, 2 s overlap) is
+ * Hybrid preview: a 1 s sliding fast pass puts words on screen within about a
+ * second of speech, and a 5 s local window (3 s step, 2 s overlap) is
  * recomputed on top to refine them. All retained audio lives in one
- * preallocated 5 s ring filled with {@link System#arraycopy} - this class
- * never buffers the stream, and the local window is all it retains; the full
- * audio is the caller's responsibility (whole-utterance finalization is not
- * done here).
+ * preallocated 5 s ring filled with {@link System#arraycopy} - this class never
+ * buffers the stream, and the local window is all it retains; the full audio is
+ * the caller's responsibility (whole-utterance finalization is not done here).
  *
  * <p>
- * The session owns one time-ordered word list that accumulates across
- * commits: {@link #process} renders the whole list (accumulated + pending)
- * and commits the pending window automatically once the local window is
- * full, and {@link #commit} finalizes the pending window into it.
+ * The session owns one time-ordered word list that accumulates across commits:
+ * {@link #process} renders the whole list (accumulated + pending) and commits
+ * the pending window automatically once the local window is full, and
+ * {@link #commit} finalizes the pending window into it.
  *
  * <p>
  * By default the session runs the #179 completion guard: the engine mints
  * polite completions ({@code "thank you"} and friends) over quiet spans with
- * high confidence, and re-reads of the same quiet span re-mint them at
- * drifting offsets. A catalog phrase whose span energy sits far below the
- * running speech-level pivot is squelched and the guard arms - until the
- * segment commits, every further word is energy-tested the same way. The
- * guard is off (and costs nothing) for feeds pre-filtered by silero - the
- * engine never sees the silence it completes over.
+ * high confidence, and re-reads of the same quiet span re-mint them at drifting
+ * offsets. A catalog phrase whose span energy sits far below the running
+ * speech-level pivot is squelched and the guard arms - until the segment
+ * commits, every further word is energy-tested the same way. The guard is off
+ * (and costs nothing) for feeds pre-filtered by silero - the engine never sees
+ * the silence it completes over.
  *
  * <p>
- * Feed audio with {@link #process(float[], int)} and flush a VAD segment
- * with {@link #commit()} - close the session with try-with-resources or
+ * Feed audio with {@link #process(float[], int)} and flush a VAD segment with
+ * {@link #commit()} - close the session with try-with-resources or
  * {@link #close()}, which performs a final flush of whatever is still pending.
  */
 @SuppressWarnings("deprecation")
@@ -56,17 +55,33 @@ public class CactusTrickTranscriber implements Closeable {
     private static final int RATE = 16000;
     /** Fast pass window and step: one 1 s slice per second of audio. */
     private static final int FAST = 1 * RATE;
-    /** Refine window: 5 s - the clip-path cost regime's safe ceiling (see AGENTS.md). */
+    /**
+     * Refine window: 5 s - the clip-path cost regime's safe ceiling (see
+     * AGENTS.md).
+     */
     private static final int WINDOW = 5 * RATE;
     /** Refine step: 3 s (2 s overlap with the neighbouring window). */
     private static final int STEP = 3 * RATE;
     private static final double MATCH_S = 0.15;
     private static final double EDGE_S = 0.05;
     private static final double BACK_S = 0.6;
-    /** The #179 completion catalog - the engine's polite completions over quiet spans. */
-    private static final String[] CATALOG = { "thank you", "no no no", "break sweat", "oh my god", "hey hey",
-        "i'm sorry", "alright alright alright" };
-    /** The squelch margin: a span this far below the running pivot is a completion, not speech. */
+    /**
+     * The #179 completion catalog - the engine's polite completions over quiet
+     * spans.
+     */
+    private static final String[] CATALOG = {
+            "thank you",
+            "no no no",
+            "break sweat",
+            "oh my god",
+            "hey hey",
+            "i'm sorry",
+            "alright alright alright"
+    };
+    /**
+     * The squelch margin: a span this far below the running pivot is a completion,
+     * not speech.
+     */
     private static final double PG_MARGIN_DB = 6;
     private static final String[][] CATALOG_PARTS = new String[CATALOG.length][];
     private static final Set<String> CATALOG_WORDS = new HashSet<>();
@@ -90,9 +105,15 @@ public class CactusTrickTranscriber implements Closeable {
     /** The #179 completion guard (on by default - see the class javadoc). */
     private final boolean degenerateGuard;
 
-    /** Running pivot: the EMA (alpha 0.1) over the merged non-catalog words' span energies. */
+    /**
+     * Running pivot: the EMA (alpha 0.1) over the merged non-catalog words' span
+     * energies.
+     */
     private double pivotDb = Double.NaN;
-    /** Armed after a squelch: the engine is completing in this segment - every new word is energy-tested until commit(). */
+    /**
+     * Armed after a squelch: the engine is completing in this segment - every new
+     * word is energy-tested until commit().
+     */
     private boolean pgArmed;
 
     /** Preallocated local window: the only audio this class retains. */
@@ -118,32 +139,33 @@ public class CactusTrickTranscriber implements Closeable {
 
     /**
      * Feeds 16 kHz mono float32 PCM and synchronously updates the rolling preview.
-     * A fast pass over the last 1 s is due every second of audio, and a refine
-     * pass over the last 5 s (3 s step, 2 s overlap) every three seconds; each
-     * pass merges its words into the owned list (see {@link #mergeWords}). Once
-     * the local window is full (5 s of uncommitted audio), the pending window is
+     * A fast pass over the last 1 s is due every second of audio, and a refine pass
+     * over the last 5 s (3 s step, 2 s overlap) every three seconds; each pass
+     * merges its words into the owned list (see {@link #mergeWords}). Once the
+     * local window is full (5 s of uncommitted audio), the pending window is
      * committed before the new audio is appended, so a long unbroken utterance
      * finalizes in bounded 5 s blocks; audio older than the local window is
      * evicted, not buffered - a single call with more than 5 s of audio previews
-     * only the retained tail.
-     * The returned text is the entire preview (accumulated + pending),
-     * including its mutable trailing words; {@link #commit()} finalizes the
-     * pending window into it. Consecutive duplicate words - a false start
-     * re-uttering the same word - are collapsed in the returned text, rendered
-     * as a lowercased, punctuation-stripped word stream; word identity is the
-     * surface the preview guarantees.
+     * only the retained tail. The returned text is the entire preview (accumulated
+     * + pending), including its mutable trailing words; {@link #commit()} finalizes
+     * the pending window into it. Consecutive duplicate words - a false start
+     * re-uttering the same word - are collapsed in the returned text, rendered as a
+     * lowercased, punctuation-stripped word stream; word identity is the surface
+     * the preview guarantees.
      *
-     * @param  pcm             audio samples, normalized to -1..1
-     * @param  length          number of samples to consume from {@code pcm}
+     * @param  pcm                       audio samples, normalized to -1..1
+     * @param  length                    number of samples to consume from
+     *                                   {@code pcm}
      * 
-     * @return                 the updated preview, or {@code null} if no preview
-     *                         pass was due
+     * @return                           the updated preview, or {@code null} if no
+     *                                   preview pass was due
      * 
-     * @throws CactusException if a preview pass fails; the audio is retained and
-     *                         the failed pass will be retried on the next call
+     * @throws CactusException           if a preview pass fails; the audio is
+     *                                   retained and the failed pass will be
+     *                                   retried on the next call
      * 
      * @throws IndexOutOfBoundsException if {@code length} is out of bounds for
-     *                         {@code pcm}
+     *                                   {@code pcm}
      */
     public synchronized @Nullable String process(@NonNull float[] pcm, int length) throws CactusException {
         if (!this.running) {
@@ -194,8 +216,8 @@ public class CactusTrickTranscriber implements Closeable {
     /**
      * Flushes the pending local window: one final recompute pass over everything
      * retained, merged into the owned list, which is then rendered. The flushed
-     * words are appended to the accumulated partial (the list keeps them); only
-     * the audio ring is cleared, and the session stays open with the next passes
+     * words are appended to the accumulated partial (the list keeps them); only the
+     * audio ring is cleared, and the session stays open with the next passes
      * scheduled relative to the new audio. VAD callers fire this at a detected
      * segment boundary to get the "finalized" partial for what they have fed.
      *
@@ -205,8 +227,8 @@ public class CactusTrickTranscriber implements Closeable {
      * once the local window is full, so the explicit call is the VAD
      * segment-boundary variant.
      *
-     * @return the accumulated partial string, or {@code null} on a session that
-     *         has never seen audio
+     * @return                 the accumulated partial string, or {@code null} on a
+     *                         session that has never seen audio
      * 
      * @throws CactusException if the flush pass fails; the audio is retained and
      *                         the window is not cleared (retry on the next call)
@@ -239,10 +261,10 @@ public class CactusTrickTranscriber implements Closeable {
 
     /**
      * Ends the session: a final {@link #commit()} flush of whatever is still
-     * pending, then the engine guard is released. A failed final flush cannot
-     * be retried (the session is ending) and is dropped - the words were
-     * already visible in the {@link #process} previews. Idempotent: a second
-     * close is a no-op.
+     * pending, then the engine guard is released. A failed final flush cannot be
+     * retried (the session is ending) and is dropped - the words were already
+     * visible in the {@link #process} previews. Idempotent: a second close is a
+     * no-op.
      */
     @Override
     public synchronized void close() {
@@ -265,7 +287,10 @@ public class CactusTrickTranscriber implements Closeable {
         }
     }
 
-    /** Runs one clip pass over {@code count} samples of {@code scratch} and merges the words at the global offset. */
+    /**
+     * Runs one clip pass over {@code count} samples of {@code scratch} and merges
+     * the words at the global offset.
+     */
     private void pass(@NonNull float[] scratch, int count, double offset) throws CactusException {
         String json = CactusNativeEngine.cactusTranscribe(scratch, count, this.language, this.keywords, true);
         CactusTranscription result = Cactus.parse(json, CactusTranscription.class);
@@ -276,7 +301,10 @@ public class CactusTrickTranscriber implements Closeable {
         }
     }
 
-    /** Copies the global sample range [start, end) into {@code scratch} with at most two arraycopy calls. */
+    /**
+     * Copies the global sample range [start, end) into {@code scratch} with at most
+     * two arraycopy calls.
+     */
     private int ringInto(int start, int end, @NonNull float[] scratch) {
         int length = end - start;
         int oldest = (int) (this.totalSamples - this.ringSize);
@@ -308,9 +336,9 @@ public class CactusTrickTranscriber implements Closeable {
     /**
      * Renders the owned preview as a single string. A word that repeats the
      * previous word - same letters, case and punctuation ignored - within
-     * {@link #BACK_S} of its start is a false start re-uttering the word and
-     * is not rendered; the first copy's text wins. Each rendered word is the preview
-     * form - lowercase with punctuation stripped.
+     * {@link #BACK_S} of its start is a false start re-uttering the word and is not
+     * rendered; the first copy's text wins. Each rendered word is the preview form
+     * - lowercase with punctuation stripped.
      */
     static String renderWords(@NonNull List<OwnedWord> words) {
         final StringBuilder text = new StringBuilder();
@@ -329,7 +357,10 @@ public class CactusTrickTranscriber implements Closeable {
         return text.toString();
     }
 
-    /** The preview word form: lowercase with punctuation stripped (letters, digits, apostrophes and hyphens survive). */
+    /**
+     * The preview word form: lowercase with punctuation stripped (letters, digits,
+     * apostrophes and hyphens survive).
+     */
     private static String previewWord(@NonNull String word) {
         final StringBuilder text = new StringBuilder(word.length());
         for (int i = 0; i < word.length(); i++) {
@@ -341,7 +372,9 @@ public class CactusTrickTranscriber implements Closeable {
         return text.toString();
     }
 
-    /** Case- and punctuation-blind equality of the word content, allocation-free. */
+    /**
+     * Case- and punctuation-blind equality of the word content, allocation-free.
+     */
     private static boolean sameWord(@NonNull String a, @NonNull String b) {
         int ia = 0;
         int ib = 0;
@@ -380,13 +413,14 @@ public class CactusTrickTranscriber implements Closeable {
     }
 
     /**
-     * Merges one preview pass's words into the owned preview at their global (session) timestamps.
-     * A word matches the nearest owned word within {@link #MATCH_S} of its start, and the later
-     * copy wins - except a word clipped at this window's left edge (starting within
-     * {@link #EDGE_S} of the offset), which never replaces a full copy an earlier window owns.
-     * A clipped tail with no near match is absorbed (not inserted) when an owned word starts
-     * within {@link #BACK_S} behind it - that is the same word, seen whole - otherwise it is
-     * inserted as new.
+     * Merges one preview pass's words into the owned preview at their global
+     * (session) timestamps. A word matches the nearest owned word within
+     * {@link #MATCH_S} of its start, and the later copy wins - except a word
+     * clipped at this window's left edge (starting within {@link #EDGE_S} of the
+     * offset), which never replaces a full copy an earlier window owns. A clipped
+     * tail with no near match is absorbed (not inserted) when an owned word starts
+     * within {@link #BACK_S} behind it - that is the same word, seen whole -
+     * otherwise it is inserted as new.
      */
     static void mergeWords(@NonNull List<OwnedWord> words, @Nullable List<CactusWord> incoming, double offset) {
         if (incoming == null) {
@@ -437,8 +471,8 @@ public class CactusTrickTranscriber implements Closeable {
     }
 
     /**
-     * The #179 completion guard (see the class javadoc): the catalog phrase scan, the
-     * armed energy test over the newly merged words, and the pivot fold.
+     * The #179 completion guard (see the class javadoc): the catalog phrase scan,
+     * the armed energy test over the newly merged words, and the pivot fold.
      */
     private void degenerateGuard(int newFrom) {
         final List<OwnedWord> fresh = newFrom < this.words.size()
@@ -499,7 +533,10 @@ public class CactusTrickTranscriber implements Closeable {
         }
     }
 
-    /** The span energy in dBFS over the retained ring, or {@code NaN} when the span is not fully retained (unjudgeable - keep). */
+    /**
+     * The span energy in dBFS over the retained ring, or {@code NaN} when the span
+     * is not fully retained (unjudgeable - keep).
+     */
     private double spanDb(double t0, double t1) {
         int count = this.ringInto((int) (t0 * RATE), (int) (t1 * RATE), this.refineScratch);
         if (count < 160) {
