@@ -35,7 +35,8 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusWord;
  * {@link #commit} finalizes the pending window into it.
  *
  * <p>
- * By default the session runs the #179 completion guard: the engine mints
+ * When the #179 completion guard is enabled (the factory's {@code
+ * degenerateGuard} arg), the session runs it: the engine mints
  * polite completions ({@code "thank you"} and friends) over quiet spans with
  * high confidence, and re-reads of the same quiet span re-mint them at drifting
  * offsets. A catalog phrase whose span energy sits far below the running
@@ -102,7 +103,7 @@ public class CactusTrickTranscriber implements Closeable {
     private final String language;
     private final String keywords;
 
-    /** The #179 completion guard (on by default - see the class javadoc). */
+    /** The #179 completion guard (see the class javadoc). */
     private final boolean degenerateGuard;
 
     /**
