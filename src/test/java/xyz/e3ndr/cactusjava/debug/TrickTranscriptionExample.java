@@ -27,18 +27,15 @@ public class TrickTranscriptionExample {
 
                 long start = System.currentTimeMillis();
                 String partial = session.process(buffer, len);
-
                 long took = System.currentTimeMillis() - start;
-                double rate = (len / 16000.0 * 1000.0) / took;
 
                 if (partial != null) {
-                    System.out.printf("Partial (%dms, %.2fx): %s\n", took, rate, partial);
+                    System.out.printf("Partial (%dms): %s\n", took, partial);
                 }
             }
 
             long start = System.currentTimeMillis();
             String fin = session.commit();
-
             long took = System.currentTimeMillis() - start;
 
             System.out.printf("Final flush (%dms): %s%n", took, fin);
