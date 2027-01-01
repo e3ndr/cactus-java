@@ -44,6 +44,8 @@ try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null)
 } // close() final-flushes the pending tail and releases the session
 ```
 
+The session squelches the engine's #179 completions ("thank you" and friends minted over quiet spans, re-minted at drifting offsets) by default; `startTrickTranscription(null, null, false)` turns the guard off for feeds pre-filtered by silero.
+
 Why the trick: the native streaming session (`startStreamingTranscription`) re-encodes the whole uncommitted tail on every chunk — O(n) per chunk, capped at ~30 s of tail, steep past ~5-6 s of unbroken audio — so it is **deprecated**. The trick transcriber runs a 1 s fast pass + a 5 s local recompute (3 s step) over the stateless clip transcriber instead: bounded cost per pass, the session auto-commits in 5 s blocks so a long unbroken utterance keeps going, and it never buffers the stream — the full audio is the caller's responsibility.
 
 ## Examples

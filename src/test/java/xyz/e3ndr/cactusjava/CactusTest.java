@@ -240,10 +240,64 @@ class CactusTest {
     }
 
     @Test
+    void trickDegenerateGuardSquelchesRunoutCompletions() throws Exception {
+        // the recording = the phrase + the runout floor after the speech: the engine completes
+        // the quiet tail ("thank you" and friends, cactus-compute/cactus#179) and re-reads of
+        // the same quiet span re-mint them at drifting offsets (the "you you you" degeneration)
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("recording.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, phrase.length + 4 * rate);
+        System.arraycopy(phrase, phrase.length - 2 * rate, pcm, phrase.length, 2 * rate);
+        System.arraycopy(phrase, phrase.length - 2 * rate, pcm, phrase.length + 2 * rate, 2 * rate);
+
+        // guard on by default: the completions are squelched, the speech is intact
+        String squelched;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+            squelched = feed(transcriber, pcm);
+        }
+        assertNotNull(squelched);
+        assertTrue(squelched.startsWith("the quick brown fox"), squelched);
+        assertFalse(squelched.contains("thank"), squelched);
+        assertFalse(squelched.contains("you"), squelched);
+        assertFalse(squelched.contains("okay"), squelched);
+        assertFalse(squelched.contains("look"), squelched);
+
+        // the toggle: guard off, the completions survive (the silero-fronted feed's mode)
+        String unguarded;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, false)) {
+            unguarded = feed(transcriber, pcm);
+        }
+        assertNotNull(unguarded);
+        assertTrue(unguarded.contains("thank you"), unguarded);
+        int yous = 0;
+        for (String word : unguarded.split(" ")) {
+            if (word.equals("you")) {
+                yous++;
+            }
+        }
+        assertTrue(yous >= 2, unguarded);
+    }
+
+    private static String feed(CactusTrickTranscriber transcriber, float[] pcm) throws CactusException {
+        int rate = 16000;
+        float[] chunk = new float[rate];
+        String preview = null;
+        for (int offset = 0; offset < pcm.length; offset += rate) {
+            int length = Math.min(rate, pcm.length - offset);
+            System.arraycopy(pcm, offset, chunk, 0, length);
+            String update = transcriber.process(chunk, length);
+            if (update != null) {
+                preview = update;
+            }
+        }
+        return transcriber.commit();
+    }
+
+    @Test
     void trickPreviewLeftEdgeGuard() throws Exception {
         // the previous window clipped "brown" at its right edge
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(3.0, "brow"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(3.0, 3.3, "brow"));
 
         // the next window starts mid-word: the engine emits the clipped tail at local ~0 — it must not replace the full copy
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.02)), 3.0);
@@ -268,28 +322,28 @@ class CactusTest {
     void trickPreviewRenderCollapsesFalseStartDups() {
         // a false start re-utters the word: same letters within BACK_S -> collapsed, first copy's text wins
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "repeated"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.28, "Repeated"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "same"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "repeated"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.28, 0.58, "Repeated"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, 0.9, "same"));
         assertEquals("repeated same", CactusTrickTranscriber.renderWords(owned));
 
         // a legitimate repeat across a real gap (sentence boundary) stays
         owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(2.0, "The"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(2.0, 2.3, "The"));
         assertEquals("the the", CactusTrickTranscriber.renderWords(owned));
 
         // punctuation-blind: "neither." then "Neither." at the false-start gap
         owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "neither."));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.32, "Neither."));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "neither."));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.32, 0.62, "Neither."));
         assertEquals("neither", CactusTrickTranscriber.renderWords(owned));
 
         // non-consecutive same word is never collapsed
         owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.3, "quick"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.3, 0.6, "quick"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, 0.9, "the"));
         assertEquals("the quick the", CactusTrickTranscriber.renderWords(owned));
     }
 
@@ -297,9 +351,9 @@ class CactusTest {
     void trickPreviewRenderIsLowercaseWordStream() {
         // the preview is a word stream: case and sentence punctuation are stripped at render time
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "Hello,"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.4, "world!"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.9, "Don't"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "Hello,"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.4, 0.7, "world!"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.9, 1.2, "Don't"));
         assertEquals("hello world don't", CactusTrickTranscriber.renderWords(owned));
 
         // the owned list keeps the engine's text — only the render transforms it

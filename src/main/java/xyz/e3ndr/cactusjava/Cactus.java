@@ -171,12 +171,16 @@ public final class Cactus {
     }
 
     /**
-     * Begins a streaming transcription session. This version avoids the native
-     * streaming API and instead feeds the normal transcription engine in a rolling
-     * preview fashion over a bounded local window: a 1 s fast pass puts words on
-     * screen within about a second of speech, and a 5 s local recompute refines
-     * them. The session retains only the local window (the caller keeps the full
-     * audio; whole-utterance finalization is not done here).
+     * Begins a streaming transcription session with the #179 completion guard ON
+     * (see {@link #startTrickTranscription(String, String, boolean)}).
+     *
+     * <p>
+     * This version avoids the native streaming API and instead feeds the normal
+     * transcription engine in a rolling preview fashion over a bounded local
+     * window: a 1 s fast pass puts words on screen within about a second of
+     * speech, and a 5 s local recompute refines them. The session retains only
+     * the local window (the caller keeps the full audio; whole-utterance
+     * finalization is not done here).
      *
      * @param  language        BCP-47 language code, or {@code null} to auto-detect
      * @param  keywords        optional keyword biasing string, or {@code null}
@@ -191,11 +195,44 @@ public final class Cactus {
         @Nullable String language,
         @Nullable String keywords
     ) throws CactusException {
+        return startTrickTranscription(language, keywords, true);
+    }
+
+    /**
+     * Begins a streaming transcription session. This version avoids the native
+     * streaming API and instead feeds the normal transcription engine in a rolling
+     * preview fashion over a bounded local window: a 1 s fast pass puts words on
+     * screen within about a second of speech, and a 5 s local recompute refines
+     * them. The session retains only the local window (the caller keeps the full
+     * audio; whole-utterance finalization is not done here).
+     *
+     * @param  language         BCP-47 language code, or {@code null} to auto-detect
+     * @param  keywords         optional keyword biasing string, or {@code null}
+     * @param  degenerateGuard  the #179 completion guard - ON, the engine's polite
+     *                          completions over quiet spans ("thank you" and friends,
+     *                          cactus-compute/cactus#179) are squelched by a span
+     *                          energy test against the running speech-level pivot,
+     *                          and the test arms for every further word until the
+     *                          segment commits; OFF for feeds pre-filtered by
+     *                          silero, where the engine never sees the silence it
+     *                          completes over and the test is wasted compute
+     * 
+     * @return                 a {@link CactusTrickTranscriber} instance for
+     *                         streaming audio
+     * 
+     * @throws CactusException if the native call fails or if another session is
+     *                         active
+     */
+    public static synchronized CactusTrickTranscriber startTrickTranscription(
+        @Nullable String language,
+        @Nullable String keywords,
+        boolean degenerateGuard
+    ) throws CactusException {
         if (SESSION_RUNNING.getAndSet(true)) {
             throw new CactusException("Cannot start a transcription session while another session is active");
         }
 
-        return new CactusTrickTranscriber(language, keywords);
+        return new CactusTrickTranscriber(language, keywords, degenerateGuard);
     }
 
     /**
