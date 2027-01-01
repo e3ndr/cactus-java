@@ -28,9 +28,11 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusWord;
 @RequiredArgsConstructor(access = AccessLevel.PROTECTED)
 public class CactusTrickTranscriber implements Closeable {
     private static final int RATE = 16000;
-    private static final int WINDOW = 3 * RATE;
-    private static final int STEP = 2 * RATE;
+    private static final int WINDOW = 5 * RATE;
+    private static final int STEP = 3 * RATE;
     private static final double MATCH_S = 0.15;
+    private static final double EDGE_S = 0.05;
+    private static final double BACK_S = 0.6;
 
     private volatile boolean running = true;
 
@@ -45,16 +47,20 @@ public class CactusTrickTranscriber implements Closeable {
     private long nextPreviewEnd = STEP;
 
     @AllArgsConstructor
-    private static final class OwnedWord {
-        private final double start;
-        private String word;
+    static final class OwnedWord {
+        final double start;
+        String word;
     }
 
     /**
      * Feeds 16 kHz mono float32 PCM and synchronously updates the rolling preview.
-     * Every two seconds of audio triggers a pass over up to the last three seconds.
+     * Every three seconds of audio triggers a pass over up to the last five seconds (2 s overlap).
      * The returned text is the entire preview, including its mutable trailing
      * words; it is replaced by the full transcription returned by {@link #stop()}.
+     * Consecutive duplicate words — a false start re-uttering the same word —
+     * are collapsed in the returned text, rendered as a lowercased,
+     * punctuation-stripped word stream — word identity is the surface the
+     * preview guarantees; the final transcription is unaffected.
      *
      * @param  pcm             audio samples, normalized to -1..1
      * @param  length          number of samples to consume from {@code pcm}
@@ -90,7 +96,7 @@ public class CactusTrickTranscriber implements Closeable {
 
             String json = CactusNativeEngine.cactusTranscribe(window, this.language, this.keywords, true);
             CactusTranscription result = Cactus.parse(json, CactusTranscription.class);
-            this.mergeWords(result.words, start / (double) RATE);
+            mergeWords(this.words, result.words, start / (double) RATE);
 
             this.nextPreviewEnd += STEP;
             updated = true;
@@ -100,14 +106,7 @@ public class CactusTrickTranscriber implements Closeable {
             return null;
         }
 
-        StringBuilder preview = new StringBuilder();
-        for (OwnedWord word : this.words) {
-            if (preview.length() > 0) {
-                preview.append(' ');
-            }
-            preview.append(word.word);
-        }
-        return preview.toString();
+        return renderWords(this.words);
     }
 
     /**
@@ -162,19 +161,104 @@ public class CactusTrickTranscriber implements Closeable {
         return window;
     }
 
-    private void mergeWords(@Nullable List<CactusWord> incoming, double offset) {
+    /**
+     * Renders the owned preview as a single string. A word that repeats the
+     * previous word — same letters, case and punctuation ignored — within
+     * {@link #BACK_S} of its start is a false start re-uttering the word and
+     * is not rendered; the first copy's text wins. Each rendered word is the preview
+     * form — lowercase with punctuation stripped. The owned list is untouched,
+     * so the final transcription is unaffected.
+     */
+    static String renderWords(@NonNull List<OwnedWord> words) {
+        final StringBuilder text = new StringBuilder();
+        OwnedWord last = null;
+        for (OwnedWord word : words) {
+            if (last != null && word.start - last.start <= BACK_S && sameWord(last.word, word.word)) {
+                last = word;
+                continue;
+            }
+            if (text.length() > 0) {
+                text.append(' ');
+            }
+            text.append(previewWord(word.word));
+            last = word;
+        }
+        return text.toString();
+    }
+
+    /** The preview word form: lowercase with punctuation stripped (letters, digits, apostrophes and hyphens survive). */
+    private static String previewWord(@NonNull String word) {
+        final StringBuilder text = new StringBuilder(word.length());
+        for (int i = 0; i < word.length(); i++) {
+            final char c = Character.toLowerCase(word.charAt(i));
+            if (isWordChar(c) || c == '\'' || c == '\u2019' || c == '-') {
+                text.append(c);
+            }
+        }
+        return text.toString();
+    }
+
+    /** Case- and punctuation-blind equality of the word content, allocation-free. */
+    private static boolean sameWord(@NonNull String a, @NonNull String b) {
+        int ia = 0;
+        int ib = 0;
+        while (ia < a.length() && ib < b.length()) {
+            final char ca = Character.toLowerCase(a.charAt(ia));
+            final char cb = Character.toLowerCase(b.charAt(ib));
+            if (!isWordChar(ca)) {
+                ia++;
+                continue;
+            }
+            if (!isWordChar(cb)) {
+                ib++;
+                continue;
+            }
+            if (ca != cb) {
+                return false;
+            }
+            ia++;
+            ib++;
+        }
+        while (ia < a.length()) {
+            if (isWordChar(Character.toLowerCase(a.charAt(ia++)))) {
+                return false;
+            }
+        }
+        while (ib < b.length()) {
+            if (isWordChar(Character.toLowerCase(b.charAt(ib++)))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    }
+
+    /**
+     * Merges one preview pass's words into the owned preview at their global (session) timestamps.
+     * A word matches the nearest owned word within {@link #MATCH_S} of its start, and the later
+     * copy wins — except a word clipped at this window's left edge (starting within
+     * {@link #EDGE_S} of the offset), which never replaces a full copy an earlier window owns.
+     * A clipped tail with no near match is absorbed (not inserted) when an owned word starts
+     * within {@link #BACK_S} behind it — that is the same word, seen whole — otherwise it is
+     * inserted as new.
+     */
+    static void mergeWords(@NonNull List<OwnedWord> words, @Nullable List<CactusWord> incoming, double offset) {
         if (incoming == null) {
             return;
         }
 
         for (CactusWord word : incoming) {
             double start = offset + word.start;
+            final boolean leftClipped = offset > 0 && word.start < EDGE_S;
             int nearest = -1;
             double nearestDistance = Double.MAX_VALUE;
-            int insert = this.words.size();
+            int insert = words.size();
 
-            for (int i = 0; i < this.words.size(); i++) {
-                OwnedWord existing = this.words.get(i);
+            for (int i = 0; i < words.size(); i++) {
+                OwnedWord existing = words.get(i);
                 double distance = Math.abs(existing.start - start);
 
                 if (distance < nearestDistance) {
@@ -182,15 +266,28 @@ public class CactusTrickTranscriber implements Closeable {
                     nearest = i;
                 }
 
-                if (insert == this.words.size() && existing.start > start) {
+                if (insert == words.size() && existing.start > start) {
                     insert = i;
                 }
             }
 
             if (nearest >= 0 && nearestDistance < MATCH_S) {
-                this.words.get(nearest).word = word.word;
+                if (!leftClipped) {
+                    words.get(nearest).word = word.word;
+                }
+            } else if (leftClipped) {
+                boolean absorbed = false;
+                for (OwnedWord existing : words) {
+                    if (existing.start >= start - BACK_S && existing.start < start) {
+                        absorbed = true;
+                        break;
+                    }
+                }
+                if (!absorbed) {
+                    words.add(insert, new OwnedWord(start, word.word));
+                }
             } else {
-                this.words.add(insert, new OwnedWord(start, word.word));
+                words.add(insert, new OwnedWord(start, word.word));
             }
         }
     }
