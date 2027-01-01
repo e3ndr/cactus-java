@@ -38,7 +38,7 @@ class CactusNativeEngineTest {
     @Test
     void transcribeReturnsNativeJson() throws Exception {
         float[] pcm = WavFixture.readF32("phrase.f32.wav");
-        String json = CactusNativeEngine.cactusTranscribe(pcm, "en", null, false);
+        String json = CactusNativeEngine.cactusTranscribe(pcm, pcm.length, "en", null, false);
         assertTrue(json.contains("\"text\":\"The quick brown fox jumps over the lazy dog.\""));
         assertTrue(json.contains("\"language\":\"en\""));
     }
@@ -46,7 +46,7 @@ class CactusNativeEngineTest {
     @Test
     void transcribeWithWordTimestamps() throws Exception {
         float[] pcm = WavFixture.readF32("phrase.f32.wav");
-        String json = CactusNativeEngine.cactusTranscribe(pcm, "en", null, true);
+        String json = CactusNativeEngine.cactusTranscribe(pcm, pcm.length, "en", null, true);
         assertTrue(json.contains("\"words\""));
         assertTrue(json.contains("\"probability\""));
     }

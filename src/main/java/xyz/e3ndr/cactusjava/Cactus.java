@@ -166,7 +166,7 @@ public final class Cactus {
             throw new CactusException("Cannot call transcribe() while a session is active");
         }
 
-        String json = CactusNativeEngine.cactusTranscribe(pcm, language, keywords, wordTimestamps);
+        String json = CactusNativeEngine.cactusTranscribe(pcm, pcm.length, language, keywords, wordTimestamps);
         return parse(json, CactusTranscription.class);
     }
 
