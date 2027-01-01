@@ -5,7 +5,6 @@ import java.io.IOException;
 import xyz.e3ndr.cactusjava.Cactus;
 import xyz.e3ndr.cactusjava.CactusException;
 import xyz.e3ndr.cactusjava.CactusTrickTranscriber;
-import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
 import xyz.e3ndr.cactusjava.util.ModelLoader;
 import xyz.e3ndr.cactusjava.util.WavFixture;
 
@@ -19,8 +18,8 @@ public class TrickTranscriptionExample {
 
         System.out.println("Loaded model, transcribing " + fixture + " (" + sample.length / 16000.0 + "s)");
 
-        try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null, false)) {
-            float[] buffer = new float[16000 * 2 /*s*/];
+        try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null)) {
+            float[] buffer = new float[16000 * 1 /*s - the fast pass cadence*/];
 
             for (int i = 0; i < sample.length; i += buffer.length) {
                 int len = Math.min(buffer.length, sample.length - i);
@@ -38,12 +37,11 @@ public class TrickTranscriptionExample {
             }
 
             long start = System.currentTimeMillis();
-            CactusTranscription fin = session.stop();
+            String fin = session.stop();
 
             long took = System.currentTimeMillis() - start;
-            double rate = (sample.length / 16000.0 * 1000.0) / took;
 
-            System.out.printf("Final (%dms, %.2fx): %s\n", took, rate, fin);
+            System.out.printf("Final flush (%dms): %s%n", took, fin);
         }
     }
 

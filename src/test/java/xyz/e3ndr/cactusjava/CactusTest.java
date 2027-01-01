@@ -3,6 +3,7 @@ package xyz.e3ndr.cactusjava;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -96,45 +97,107 @@ class CactusTest {
     }
 
     @Test
-    void rollingPreviewIsIndependentOfInputChunking() throws Exception {
+    void trickStreamingFastPassThenRefine() throws Exception {
         int rate = 16000;
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
         float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
-        String wholePreview;
-        CactusTranscription wholeFinal;
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, false)) {
+
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, -1));
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, pcm.length + 1));
-            wholePreview = transcriber.process(pcm, pcm.length);
-            assertNotNull(wholePreview);
-            assertFalse(wholePreview.isEmpty());
-            wholeFinal = transcriber.stop();
-            assertNotNull(wholeFinal);
-            assertNull(wholeFinal.words);
-            assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
-        }
 
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             float[] chunk = new float[rate];
             String preview = null;
             for (int offset = 0; offset < pcm.length; offset += rate) {
                 int length = Math.min(rate, pcm.length - offset);
                 System.arraycopy(pcm, offset, chunk, 0, length);
                 String update = transcriber.process(chunk, length);
-                if (offset == 0) {
-                    assertNull(update);
-                }
                 if (update != null) {
                     preview = update;
                 }
                 Arrays.fill(chunk, 0f); // callers may reuse their input buffer
             }
-            assertEquals(wholePreview, preview);
+            assertNotNull(preview);
+            assertFalse(preview.isEmpty());
             assertNull(transcriber.process(chunk, 0));
-            CactusTranscription result = transcriber.stop();
-            assertNotNull(result);
-            assertEquals(wholeFinal.text, result.text);
-            assertNotNull(result.words);
+
+            // stop = commit + close: the final flush renders the accumulated partial
+            String finalFlush = transcriber.stop();
+            assertNotNull(finalFlush);
+            assertFalse(finalFlush.isEmpty());
+            assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
+        }
+    }
+
+    @Test
+    void trickWholeBatchFeedPreviewsOnlyTheRetainedTail() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
+
+        String wholePreview;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+            wholePreview = transcriber.process(pcm, pcm.length);
+            assertNotNull(wholePreview);
+            assertFalse(wholePreview.isEmpty());
+            assertNotNull(transcriber.stop());
+        }
+
+        // the ring retains only the last 5s: a 6s batch feed evicts the head audio
+        // before its passes can run, so its preview differs from the 1s-chunk feed's
+        // (which previews the head as it scrolls through the ring)
+        String chunkPreview = null;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+            float[] chunk = new float[rate];
+            for (int offset = 0; offset < pcm.length; offset += rate) {
+                int length = Math.min(rate, pcm.length - offset);
+                System.arraycopy(pcm, offset, chunk, 0, length);
+                String update = transcriber.process(chunk, length);
+                if (update != null) {
+                    chunkPreview = update;
+                }
+            }
+            transcriber.stop();
+        }
+        assertNotNull(chunkPreview);
+        assertNotEquals(wholePreview, chunkPreview);
+    }
+
+    @Test
+    void trickCommitFinalizesVadSegments() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+            assertNull(transcriber.commit()); // a fresh session has nothing to commit
+
+            float[] chunk = new float[rate];
+            // segment 1: the first 2s
+            for (int i = 0; i < 2; i++) {
+                int length = Math.min(rate, phrase.length - i * rate);
+                System.arraycopy(phrase, i * rate, chunk, 0, length);
+                transcriber.process(chunk, length);
+                Arrays.fill(chunk, 0f);
+            }
+            String first = transcriber.commit();
+            assertNotNull(first);
+            assertFalse(first.isEmpty());
+            assertEquals(first, transcriber.commit()); // nothing new pending: idempotent
+
+            // segment 2: the rest
+            for (int offset = 2 * rate; offset < phrase.length; offset += rate) {
+                int length = Math.min(rate, phrase.length - offset);
+                System.arraycopy(phrase, offset, chunk, 0, length);
+                transcriber.process(chunk, length);
+                Arrays.fill(chunk, 0f);
+            }
+            String second = transcriber.commit();
+            assertNotNull(second);
+            assertNotEquals(first, second); // segment 2's words joined the accumulated partial
+
+            // stop = commit + close: the ring is empty, so it re-renders the same partial
+            assertEquals(second, transcriber.stop());
+            assertThrows(IllegalStateException.class, () -> transcriber.commit());
         }
     }
 

@@ -2,7 +2,6 @@ package xyz.e3ndr.cactusjava;
 
 import java.io.Closeable;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
@@ -15,20 +14,39 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusTranscription;
 import xyz.e3ndr.cactusjava.types.transcription.CactusWord;
 
 /**
- * Begins a streaming transcription session. This version avoids the native
- * streaming API and instead feeds the normal transcription engine in a rolling
- * preview fashion, finally committing the final transcription at the end.
+ * A streaming transcription session. This version avoids the native
+ * streaming API and instead feeds the normal transcription engine in a
+ * rolling preview fashion over a bounded local window.
  *
  * <p>
- * Feed audio with {@link #process(float[], int)}, then finalize with
- * {@link #stop()} — or let try-with-resources close the session (tail is
- * discarded).
+ * Hybrid preview: a 1 s sliding fast pass puts words on screen within about
+ * a second of speech, and a 5 s local window (3 s step, 2 s overlap) is
+ * recomputed on top to refine them. All retained audio lives in one
+ * preallocated 5 s ring filled with {@link System#arraycopy} - this class
+ * never buffers the stream, and the local window is all it retains; the full
+ * audio is the caller's responsibility (whole-utterance finalization is not
+ * done here).
+ *
+ * <p>
+ * The session owns one time-ordered word list that accumulates across
+ * commits: {@link #process} renders the whole list (accumulated + pending),
+ * {@link #commit} finalizes the pending window into it, and {@link #stop}
+ * returns the whole accumulated partial.
+ *
+ * <p>
+ * Feed audio with {@link #process(float[], int)}, flush a VAD segment with
+ * {@link #commit()}, then finalize with {@link #stop()} - or let
+ * try-with-resources close the session (the pending tail is discarded).
  */
 @SuppressWarnings("deprecation")
 @RequiredArgsConstructor(access = AccessLevel.PROTECTED)
 public class CactusTrickTranscriber implements Closeable {
     private static final int RATE = 16000;
+    /** Fast pass window and step: one 1 s slice per second of audio. */
+    private static final int FAST = 1 * RATE;
+    /** Refine window: 5 s - the clip-path cost regime's safe ceiling (see AGENTS.md). */
     private static final int WINDOW = 5 * RATE;
+    /** Refine step: 3 s (2 s overlap with the neighbouring window). */
     private static final int STEP = 3 * RATE;
     private static final double MATCH_S = 0.15;
     private static final double EDGE_S = 0.05;
@@ -38,13 +56,20 @@ public class CactusTrickTranscriber implements Closeable {
 
     private final String language;
     private final String keywords;
-    private final boolean wordTimestamps;
 
-    private final List<float[]> accumulatedChunks = new ArrayList<>();
+    /** Preallocated local window: the only audio this class retains. */
+    private final float[] ring = new float[WINDOW];
+    private final float[] fastScratch = new float[FAST];
+    private final float[] refineScratch = new float[WINDOW];
+    private int ringSize;
+    private int ringHead;
+
+    /** The session's word list - accumulated across commits, time-ordered. */
     private final List<OwnedWord> words = new ArrayList<>();
 
-    private int totalSamples;
-    private long nextPreviewEnd = STEP;
+    private long totalSamples;
+    private long nextFast = FAST;
+    private long nextRefine = STEP;
 
     @AllArgsConstructor
     static final class OwnedWord {
@@ -54,13 +79,17 @@ public class CactusTrickTranscriber implements Closeable {
 
     /**
      * Feeds 16 kHz mono float32 PCM and synchronously updates the rolling preview.
-     * Every three seconds of audio triggers a pass over up to the last five seconds (2 s overlap).
-     * The returned text is the entire preview, including its mutable trailing
-     * words; it is replaced by the full transcription returned by {@link #stop()}.
-     * Consecutive duplicate words — a false start re-uttering the same word —
-     * are collapsed in the returned text, rendered as a lowercased,
-     * punctuation-stripped word stream — word identity is the surface the
-     * preview guarantees; the final transcription is unaffected.
+     * A fast pass over the last 1 s is due every second of audio, and a refine
+     * pass over the last 5 s (3 s step, 2 s overlap) every three seconds; each
+     * pass merges its words into the owned list (see {@link #mergeWords}). Audio
+     * older than the local window is evicted, not buffered - a single call with
+     * more than 5 s of audio previews only the retained tail.
+     * The returned text is the entire preview (accumulated + pending),
+     * including its mutable trailing words; {@link #commit()} finalizes the
+     * pending window into it. Consecutive duplicate words - a false start
+     * re-uttering the same word - are collapsed in the returned text, rendered
+     * as a lowercased, punctuation-stripped word stream; word identity is the
+     * surface the preview guarantees.
      *
      * @param  pcm             audio samples, normalized to -1..1
      * @param  length          number of samples to consume from {@code pcm}
@@ -84,45 +113,98 @@ public class CactusTrickTranscriber implements Closeable {
         }
 
         if (length > 0) {
-            this.accumulatedChunks.add(Arrays.copyOf(pcm, length));
+            this.append(pcm, length);
             this.totalSamples += length;
         }
 
         boolean updated = false;
-        while (this.nextPreviewEnd <= this.totalSamples) {
-            int end = (int) this.nextPreviewEnd;
-            int start = Math.max(0, end - WINDOW);
-            float[] window = this.copyAudio(start, end);
 
-            String json = CactusNativeEngine.cactusTranscribe(window, this.language, this.keywords, true);
-            CactusTranscription result = Cactus.parse(json, CactusTranscription.class);
-            mergeWords(this.words, result.words, start / (double) RATE);
-
-            this.nextPreviewEnd += STEP;
-            updated = true;
+        // Fast passes first (words on screen), then the local recompute (refine).
+        while (this.nextFast <= this.totalSamples) {
+            int end = (int) this.nextFast;
+            int start = end - FAST;
+            int count = this.ringInto(start, end, this.fastScratch);
+            if (count > 0) {
+                this.pass(this.fastScratch, count, start / (double) RATE);
+                updated = true;
+            }
+            this.nextFast += FAST;
         }
 
-        if (!updated) {
+        while (this.nextRefine <= this.totalSamples) {
+            int end = (int) this.nextRefine;
+            int start = Math.max(0, end - WINDOW);
+            int count = this.ringInto(start, end, this.refineScratch);
+            if (count > 0) {
+                this.pass(this.refineScratch, count, start / (double) RATE);
+                updated = true;
+            }
+            this.nextRefine += STEP;
+        }
+
+        return updated ? renderWords(this.words) : null;
+    }
+
+    /**
+     * Flushes the pending local window: one final recompute pass over everything
+     * retained, merged into the owned list, which is then rendered. The flushed
+     * words are appended to the accumulated partial (the list keeps them); only
+     * the audio ring is cleared, and the session stays open with the next passes
+     * scheduled relative to the new audio. VAD callers fire this at a detected
+     * segment boundary to get the "finalized" partial for what they have fed.
+     *
+     * <p>
+     * Idempotent: a commit with nothing new pending re-renders the accumulated
+     * partial without an engine pass.
+     *
+     * @return the accumulated partial string, or {@code null} on a session that
+     *         has never seen audio
+     * 
+     * @throws CactusException if the flush pass fails; the audio is retained and
+     *                         the window is not cleared (retry on the next call)
+     */
+    public synchronized @Nullable String commit() throws CactusException {
+        if (!this.running) {
+            throw new IllegalStateException("Transcriber is closed!");
+        }
+
+        if (this.words.isEmpty() && this.ringSize == 0) {
             return null;
         }
+
+        if (this.ringSize > 0) {
+            int start = (int) (this.totalSamples - this.ringSize);
+            int count = this.ringInto(start, (int) this.totalSamples, this.refineScratch);
+            if (count > 0) {
+                this.pass(this.refineScratch, count, start / (double) RATE);
+            }
+        }
+
+        this.ringSize = 0;
+        this.ringHead = 0;
+        this.nextFast = this.totalSamples + FAST;
+        this.nextRefine = this.totalSamples + STEP;
 
         return renderWords(this.words);
     }
 
     /**
+     * Ends the session: commits the pending window (the final flush), then
+     * closes.
+     *
+     * @return  the accumulated partial string, or {@code null} on a session
+     *          that has never seen audio
      * 
-     * @apiNote This method will also close the transcriber, so it cannot be used
-     *          again after this call.
+     * @apiNote  This method will also close the transcriber, so it cannot be
+     *           used again after this call.
      */
-    public synchronized @Nullable CactusTranscription stop() throws CactusException {
+    public synchronized @Nullable String stop() throws CactusException {
         if (!this.running) {
             throw new IllegalStateException("Transcriber is closed!");
         }
 
         try {
-            float[] pcm = this.copyAudio(0, this.totalSamples);
-            String json = CactusNativeEngine.cactusTranscribe(pcm, this.language, this.keywords, this.wordTimestamps);
-            return Cactus.parse(json, CactusTranscription.class);
+            return this.commit();
         } finally {
             this.close();
         }
@@ -134,40 +216,57 @@ public class CactusTrickTranscriber implements Closeable {
             return;
         }
         this.running = false;
-        this.accumulatedChunks.clear();
+        this.ringSize = 0;
+        this.ringHead = 0;
         this.words.clear();
         this.totalSamples = 0;
+        this.nextFast = FAST;
+        this.nextRefine = STEP;
         Cactus.SESSION_RUNNING.set(false);
     }
 
-    private float[] copyAudio(int start, int end) {
-        // Crawl the accumulated chunks backwards to find the requested window. Then
-        // copy it into a new array and return it.
-        float[] window = new float[end - start];
-        int chunkEnd = this.totalSamples;
+    /** Runs one clip pass over {@code count} samples of {@code scratch} and merges the words at the global offset. */
+    private void pass(@NonNull float[] scratch, int count, double offset) throws CactusException {
+        String json = CactusNativeEngine.cactusTranscribe(scratch, count, this.language, this.keywords, true);
+        CactusTranscription result = Cactus.parse(json, CactusTranscription.class);
+        mergeWords(this.words, result.words, offset);
+    }
 
-        for (int i = this.accumulatedChunks.size() - 1; i >= 0 && chunkEnd > start; i--) {
-            float[] chunk = this.accumulatedChunks.get(i);
-            int chunkStart = chunkEnd - chunk.length;
-            int from = Math.max(start, chunkStart);
-            int to = Math.min(end, chunkEnd);
-
-            if (from < to) {
-                System.arraycopy(chunk, from - chunkStart, window, from - start, to - from);
-            }
-            chunkEnd = chunkStart;
+    /** Copies the global sample range [start, end) into {@code scratch} with at most two arraycopy calls. */
+    private int ringInto(int start, int end, @NonNull float[] scratch) {
+        int length = end - start;
+        int oldest = (int) (this.totalSamples - this.ringSize);
+        if (start < oldest || end > this.totalSamples || length > scratch.length) {
+            return -1;
         }
 
-        return window;
+        int at = (this.ringHead - this.ringSize + WINDOW + (start - oldest)) % WINDOW;
+        int first = Math.min(length, WINDOW - at);
+        System.arraycopy(this.ring, at, scratch, 0, first);
+        if (first < length) {
+            System.arraycopy(this.ring, 0, scratch, first, length - first);
+        }
+        return length;
+    }
+
+    /** Copies the samples into the ring, evicting the oldest first. */
+    private void append(@NonNull float[] pcm, int length) {
+        int pos = 0;
+        while (pos < length) {
+            int n = Math.min(length - pos, WINDOW - this.ringHead);
+            System.arraycopy(pcm, pos, this.ring, this.ringHead, n);
+            this.ringHead = (this.ringHead + n) % WINDOW;
+            pos += n;
+        }
+        this.ringSize = Math.min(this.ringSize + length, WINDOW);
     }
 
     /**
      * Renders the owned preview as a single string. A word that repeats the
-     * previous word — same letters, case and punctuation ignored — within
+     * previous word - same letters, case and punctuation ignored - within
      * {@link #BACK_S} of its start is a false start re-uttering the word and
      * is not rendered; the first copy's text wins. Each rendered word is the preview
-     * form — lowercase with punctuation stripped. The owned list is untouched,
-     * so the final transcription is unaffected.
+     * form - lowercase with punctuation stripped.
      */
     static String renderWords(@NonNull List<OwnedWord> words) {
         final StringBuilder text = new StringBuilder();
@@ -239,10 +338,10 @@ public class CactusTrickTranscriber implements Closeable {
     /**
      * Merges one preview pass's words into the owned preview at their global (session) timestamps.
      * A word matches the nearest owned word within {@link #MATCH_S} of its start, and the later
-     * copy wins — except a word clipped at this window's left edge (starting within
+     * copy wins - except a word clipped at this window's left edge (starting within
      * {@link #EDGE_S} of the offset), which never replaces a full copy an earlier window owns.
      * A clipped tail with no near match is absorbed (not inserted) when an owned word starts
-     * within {@link #BACK_S} behind it — that is the same word, seen whole — otherwise it is
+     * within {@link #BACK_S} behind it - that is the same word, seen whole - otherwise it is
      * inserted as new.
      */
     static void mergeWords(@NonNull List<OwnedWord> words, @Nullable List<CactusWord> incoming, double offset) {

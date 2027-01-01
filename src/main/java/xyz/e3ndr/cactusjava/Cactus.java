@@ -173,12 +173,13 @@ public final class Cactus {
     /**
      * Begins a streaming transcription session. This version avoids the native
      * streaming API and instead feeds the normal transcription engine in a rolling
-     * preview fashion, finally committing the final transcription at the end.
+     * preview fashion over a bounded local window: a 1 s fast pass puts words on
+     * screen within about a second of speech, and a 5 s local recompute refines
+     * them. The session retains only the local window (the caller keeps the full
+     * audio; whole-utterance finalization is not done here).
      *
      * @param  language        BCP-47 language code, or {@code null} to auto-detect
      * @param  keywords        optional keyword biasing string, or {@code null}
-     * @param  wordTimestamps  {@code true} to request per-word timestamps in the
-     *                         final commit pass
      * 
      * @return                 a {@link CactusTrickTranscriber} instance for
      *                         streaming audio
@@ -188,14 +189,13 @@ public final class Cactus {
      */
     public static synchronized CactusTrickTranscriber startTrickTranscription(
         @Nullable String language,
-        @Nullable String keywords,
-        boolean wordTimestamps
+        @Nullable String keywords
     ) throws CactusException {
         if (SESSION_RUNNING.getAndSet(true)) {
             throw new CactusException("Cannot start a transcription session while another session is active");
         }
 
-        return new CactusTrickTranscriber(language, keywords, wordTimestamps);
+        return new CactusTrickTranscriber(language, keywords);
     }
 
     /**
@@ -229,11 +229,13 @@ public final class Cactus {
      *                             tail, then a steeper climb; cumulative cost per
      *                             uncommitted segment is O(n^2) (every pass
      *                             re-decodes the whole tail). Prefer
-     *                             {@link #startTrickTranscription(String, String, boolean)}
-     *                             instead, which uses a rolling preview approach:
-     *                             O(1) per chunk (a fixed 3s window over the
-     *                             stateless clip transcriber) plus one optional
-     *                             O(n) pass over the whole buffer on stop.
+     *                             {@link #startTrickTranscription(String, String)}
+     *                             instead, which uses a hybrid rolling preview:
+     *                             O(1) per chunk (a 1s fast pass + a 5s local
+     *                             recompute over the stateless clip transcriber)
+     *                             and no whole-buffer pass - the session retains
+     *                             only its local window, and whole-utterance
+     *                             finalization is the caller's responsibility.
      * 
      * @throws     CactusException if starting fails (e.g. another session is
      *                             active)
