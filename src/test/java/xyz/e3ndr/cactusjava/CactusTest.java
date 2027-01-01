@@ -2,6 +2,7 @@ package xyz.e3ndr.cactusjava;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -96,23 +97,117 @@ class CactusTest {
     }
 
     @Test
-    void rollingPreviewIsIndependentOfInputChunking() throws Exception {
+    void trickStreamingFastPassThenRefine() throws Exception {
         int rate = 16000;
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
         float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
-        String wholePreview;
-        CactusTranscription wholeFinal;
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, false)) {
+
+        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true);
+        try (transcriber) {
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, -1));
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, pcm.length + 1));
+
+            float[] chunk = new float[rate];
+            String preview = null;
+            for (int offset = 0; offset < pcm.length; offset += rate) {
+                int length = Math.min(rate, pcm.length - offset);
+                System.arraycopy(pcm, offset, chunk, 0, length);
+                String update = transcriber.process(chunk, length);
+                if (update != null) {
+                    preview = update;
+                }
+                Arrays.fill(chunk, 0f); // callers may reuse their input buffer
+            }
+            assertNotNull(preview);
+            assertFalse(preview.isEmpty());
+            assertNull(transcriber.process(chunk, 0));
+
+            // the final commit flushes the retained tail into the accumulated partial
+            String finalFlush = transcriber.commit();
+            assertNotNull(finalFlush);
+            assertFalse(finalFlush.isEmpty());
+        }
+        assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
+    }
+
+    @Test
+    void trickWholeBatchFeedPreviewsOnlyTheRetainedTail() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
+
+        String wholePreview;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             wholePreview = transcriber.process(pcm, pcm.length);
             assertNotNull(wholePreview);
             assertFalse(wholePreview.isEmpty());
-            wholeFinal = transcriber.stop();
-            assertNotNull(wholeFinal);
-            assertNull(wholeFinal.words);
-            assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
+            assertNotNull(transcriber.commit());
         }
+
+        // the ring retains only the last 5s: a 6s batch feed evicts the head audio
+        // before its passes can run, so its preview differs from the 1s-chunk feed's
+        // (which previews the head as it scrolls through the ring)
+        String chunkPreview = null;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
+            float[] chunk = new float[rate];
+            for (int offset = 0; offset < pcm.length; offset += rate) {
+                int length = Math.min(rate, pcm.length - offset);
+                System.arraycopy(pcm, offset, chunk, 0, length);
+                String update = transcriber.process(chunk, length);
+                if (update != null) {
+                    chunkPreview = update;
+                }
+            }
+            transcriber.commit();
+        }
+        assertNotNull(chunkPreview);
+        assertNotEquals(wholePreview, chunkPreview);
+    }
+
+    @Test
+    void trickCommitFinalizesVadSegments() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+
+        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true);
+        try (transcriber) {
+            assertNull(transcriber.commit()); // a fresh session has nothing to commit
+
+            float[] chunk = new float[rate];
+            // segment 1: the first 2s
+            for (int i = 0; i < 2; i++) {
+                int length = Math.min(rate, phrase.length - i * rate);
+                System.arraycopy(phrase, i * rate, chunk, 0, length);
+                transcriber.process(chunk, length);
+                Arrays.fill(chunk, 0f);
+            }
+            String first = transcriber.commit();
+            assertNotNull(first);
+            assertFalse(first.isEmpty());
+            assertEquals(first, transcriber.commit()); // nothing new pending: idempotent
+
+            // segment 2: the rest
+            for (int offset = 2 * rate; offset < phrase.length; offset += rate) {
+                int length = Math.min(rate, phrase.length - offset);
+                System.arraycopy(phrase, offset, chunk, 0, length);
+                transcriber.process(chunk, length);
+                Arrays.fill(chunk, 0f);
+            }
+            String second = transcriber.commit();
+            assertNotNull(second);
+            assertNotEquals(first, second); // segment 2's words joined the accumulated partial
+
+            // a third commit with nothing pending re-renders the same partial
+            assertEquals(second, transcriber.commit());
+        }
+        assertThrows(IllegalStateException.class, () -> transcriber.commit());
+    }
+
+    @Test
+    void trickAutoCommitsWhenTheWindowFills() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
 
         try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             float[] chunk = new float[rate];
@@ -121,30 +216,95 @@ class CactusTest {
                 int length = Math.min(rate, pcm.length - offset);
                 System.arraycopy(pcm, offset, chunk, 0, length);
                 String update = transcriber.process(chunk, length);
-                if (offset == 0) {
-                    assertNull(update);
-                }
                 if (update != null) {
                     preview = update;
                 }
-                Arrays.fill(chunk, 0f); // callers may reuse their input buffer
+                Arrays.fill(chunk, 0f);
             }
-            assertEquals(wholePreview, preview);
-            assertNull(transcriber.process(chunk, 0));
-            CactusTranscription result = transcriber.stop();
-            assertNotNull(result);
-            assertEquals(wholeFinal.text, result.text);
-            assertNotNull(result.words);
+            assertNotNull(preview);
+            // the 5th chunk filled the window, so the 6th chunk committed the first
+            // 5 s block before appending: the ring holds only the final 1 s + 123 tail
+            assertEquals(pcm.length - 5 * rate, ringSize(transcriber));
+            // committed words persist - the tail is silence, so the final commit
+            // re-renders the same preview
+            String finalFlush = transcriber.commit();
+            assertEquals(preview, finalFlush);
+            assertTrue(finalFlush.startsWith("the quick"));
         }
+    }
+
+    private static int ringSize(CactusTrickTranscriber transcriber) throws Exception {
+        Field field = CactusTrickTranscriber.class.getDeclaredField("ringSize");
+        field.setAccessible(true);
+        return field.getInt(transcriber);
+    }
+
+    @Test
+    void trickDegenerateGuardSquelchesRunoutCompletions() throws Exception {
+        // the recording = the phrase + the runout floor after the speech: the engine
+        // completes
+        // the quiet tail ("thank you" and friends, cactus-compute/cactus#179) and
+        // re-reads of
+        // the same quiet span re-mint them at drifting offsets (the "you you you"
+        // degeneration)
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("recording.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, phrase.length + 4 * rate);
+        System.arraycopy(phrase, phrase.length - 2 * rate, pcm, phrase.length, 2 * rate);
+        System.arraycopy(phrase, phrase.length - 2 * rate, pcm, phrase.length + 2 * rate, 2 * rate);
+
+        // guard on by default: the completions are squelched, the speech is intact
+        String squelched;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
+            squelched = feed(transcriber, pcm);
+        }
+        assertNotNull(squelched);
+        assertTrue(squelched.startsWith("the quick brown fox"), squelched);
+        assertFalse(squelched.contains("thank"), squelched);
+        assertFalse(squelched.contains("you"), squelched);
+        assertFalse(squelched.contains("okay"), squelched);
+        assertFalse(squelched.contains("look"), squelched);
+
+        // the toggle: guard off, the completions survive (the silero-fronted feed's
+        // mode)
+        String unguarded;
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, false)) {
+            unguarded = feed(transcriber, pcm);
+        }
+        assertNotNull(unguarded);
+        assertTrue(unguarded.contains("thank you"), unguarded);
+        int yous = 0;
+        for (String word : unguarded.split(" ")) {
+            if (word.equals("you")) {
+                yous++;
+            }
+        }
+        assertTrue(yous >= 2, unguarded);
+    }
+
+    private static String feed(CactusTrickTranscriber transcriber, float[] pcm) throws CactusException {
+        int rate = 16000;
+        float[] chunk = new float[rate];
+        String preview = null;
+        for (int offset = 0; offset < pcm.length; offset += rate) {
+            int length = Math.min(rate, pcm.length - offset);
+            System.arraycopy(pcm, offset, chunk, 0, length);
+            String update = transcriber.process(chunk, length);
+            if (update != null) {
+                preview = update;
+            }
+        }
+        return transcriber.commit();
     }
 
     @Test
     void trickPreviewLeftEdgeGuard() throws Exception {
         // the previous window clipped "brown" at its right edge
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(3.0, "brow"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(3.0, 3.3, "brow"));
 
-        // the next window starts mid-word: the engine emits the clipped tail at local ~0 — it must not replace the full copy
+        // the next window starts mid-word: the engine emits the clipped tail at local
+        // ~0 — it must not replace the full copy
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.02)), 3.0);
         assertEquals(1, owned.size());
         assertEquals("brow", owned.get(0).word);
@@ -153,7 +313,8 @@ class CactusTest {
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("brown", 0.1)), 3.0);
         assertEquals("brown", owned.get(0).word);
 
-        // a clipped tail trailing the owned word by <= BACK_S is the same word — absorbed, not inserted
+        // a clipped tail trailing the owned word by <= BACK_S is the same word —
+        // absorbed, not inserted
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.01)), 3.5);
         assertEquals(1, owned.size());
 
@@ -165,40 +326,42 @@ class CactusTest {
 
     @Test
     void trickPreviewRenderCollapsesFalseStartDups() {
-        // a false start re-utters the word: same letters within BACK_S -> collapsed, first copy's text wins
+        // a false start re-utters the word: same letters within BACK_S -> collapsed,
+        // first copy's text wins
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "repeated"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.28, "Repeated"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "same"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "repeated"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.28, 0.58, "Repeated"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, 0.9, "same"));
         assertEquals("repeated same", CactusTrickTranscriber.renderWords(owned));
 
         // a legitimate repeat across a real gap (sentence boundary) stays
         owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(2.0, "The"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(2.0, 2.3, "The"));
         assertEquals("the the", CactusTrickTranscriber.renderWords(owned));
 
         // punctuation-blind: "neither." then "Neither." at the false-start gap
         owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "neither."));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.32, "Neither."));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "neither."));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.32, 0.62, "Neither."));
         assertEquals("neither", CactusTrickTranscriber.renderWords(owned));
 
         // non-consecutive same word is never collapsed
         owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "the"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.3, "quick"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "the"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.3, 0.6, "quick"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.6, 0.9, "the"));
         assertEquals("the quick the", CactusTrickTranscriber.renderWords(owned));
     }
 
     @Test
     void trickPreviewRenderIsLowercaseWordStream() {
-        // the preview is a word stream: case and sentence punctuation are stripped at render time
+        // the preview is a word stream: case and sentence punctuation are stripped at
+        // render time
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, "Hello,"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.4, "world!"));
-        owned.add(new CactusTrickTranscriber.OwnedWord(0.9, "Don't"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "Hello,"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.4, 0.7, "world!"));
+        owned.add(new CactusTrickTranscriber.OwnedWord(0.9, 1.2, "Don't"));
         assertEquals("hello world don't", CactusTrickTranscriber.renderWords(owned));
 
         // the owned list keeps the engine's text — only the render transforms it

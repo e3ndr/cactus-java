@@ -61,7 +61,7 @@ public class MicrophoneExample {
         });
 
         Thread.ofVirtual().name("Transcription Thread").start(() -> {
-            try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null, false)) {
+            try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null, true)) {
                 while (running.get() || !audioQueue.isEmpty()) { // isEmpty check ensures we process all remaining audio after stopping
                     float[] chunk = audioQueue.take();
 
@@ -72,7 +72,7 @@ public class MicrophoneExample {
                 }
 
                 // Finalize the transcription session and print the final result
-                System.out.printf("Final: %s\n", session.stop());
+                System.out.printf("Final: %s\n", session.commit());
                 System.exit(0);
             } catch (Exception e) {
                 e.printStackTrace();

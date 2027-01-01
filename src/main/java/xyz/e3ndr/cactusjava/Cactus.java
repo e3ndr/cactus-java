@@ -166,19 +166,28 @@ public final class Cactus {
             throw new CactusException("Cannot call transcribe() while a session is active");
         }
 
-        String json = CactusNativeEngine.cactusTranscribe(pcm, language, keywords, wordTimestamps);
+        String json = CactusNativeEngine.cactusTranscribe(pcm, pcm.length, language, keywords, wordTimestamps);
         return parse(json, CactusTranscription.class);
     }
 
     /**
      * Begins a streaming transcription session. This version avoids the native
      * streaming API and instead feeds the normal transcription engine in a rolling
-     * preview fashion, finally committing the final transcription at the end.
+     * preview fashion over a bounded local window: a 1 s fast pass puts words on
+     * screen within about a second of speech, and a 5 s local recompute refines
+     * them. The session retains only the local window (the caller keeps the full
+     * audio; whole-utterance finalization is not done here).
      *
      * @param  language        BCP-47 language code, or {@code null} to auto-detect
      * @param  keywords        optional keyword biasing string, or {@code null}
-     * @param  wordTimestamps  {@code true} to request per-word timestamps in the
-     *                         final commit pass
+     * @param  degenerateGuard the #179 completion guard - ON, the engine's polite
+     *                         completions over quiet spans ("thank you" and
+     *                         friends, cactus-compute/cactus#179) are squelched by
+     *                         a span energy test against the running speech-level
+     *                         pivot, and the test arms for every further word until
+     *                         the segment commits; OFF for feeds pre-filtered by
+     *                         silero, where the engine never sees the silence it
+     *                         completes over and the test is wasted compute
      * 
      * @return                 a {@link CactusTrickTranscriber} instance for
      *                         streaming audio
@@ -189,13 +198,13 @@ public final class Cactus {
     public static synchronized CactusTrickTranscriber startTrickTranscription(
         @Nullable String language,
         @Nullable String keywords,
-        boolean wordTimestamps
+        boolean degenerateGuard
     ) throws CactusException {
         if (SESSION_RUNNING.getAndSet(true)) {
             throw new CactusException("Cannot start a transcription session while another session is active");
         }
 
-        return new CactusTrickTranscriber(language, keywords, wordTimestamps);
+        return new CactusTrickTranscriber(language, keywords, degenerateGuard);
     }
 
     /**
@@ -229,11 +238,13 @@ public final class Cactus {
      *                             tail, then a steeper climb; cumulative cost per
      *                             uncommitted segment is O(n^2) (every pass
      *                             re-decodes the whole tail). Prefer
-     *                             {@link #startTrickTranscription(String, String, boolean)}
-     *                             instead, which uses a rolling preview approach:
-     *                             O(1) per chunk (a fixed 3s window over the
-     *                             stateless clip transcriber) plus one optional
-     *                             O(n) pass over the whole buffer on stop.
+     *                             {@link #startTrickTranscription(String, String)}
+     *                             instead, which uses a hybrid rolling preview:
+     *                             O(1) per chunk (a 1s fast pass + a 5s local
+     *                             recompute over the stateless clip transcriber)
+     *                             and no whole-buffer pass - the session retains
+     *                             only its local window, and whole-utterance
+     *                             finalization is the caller's responsibility.
      * 
      * @throws     CactusException if starting fails (e.g. another session is
      *                             active)

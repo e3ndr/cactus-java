@@ -367,6 +367,7 @@ public final class CactusNativeEngine {
      * Transcribes normalized float32 PCM audio samples.
      *
      * @param  pcm             float32 PCM audio samples
+     * @param  length          number of samples to consume from {@code pcm}
      * @param  language        language code, or {@code null}
      * @param  keywords        optional keyword biasing string, or {@code null}
      * @param  wordTimestamps  {@code true} to enable word-level timestamps
@@ -378,11 +379,12 @@ public final class CactusNativeEngine {
     @Deprecated
     public static synchronized @NonNull String cactusTranscribe(
         @NonNull float[] pcm,
+        int length,
         @Nullable String language,
         @Nullable String keywords,
         boolean wordTimestamps
     ) throws CactusException {
-        return callOutput(out -> FFI.cactus_transcribe(pcm, pcm.length, language, keywords, wordTimestamps ? 1 : 0, out, out.length));
+        return callOutput(out -> FFI.cactus_transcribe(pcm, length, language, keywords, wordTimestamps ? 1 : 0, out, out.length));
     }
 
     /**
