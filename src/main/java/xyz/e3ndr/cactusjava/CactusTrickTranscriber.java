@@ -29,14 +29,14 @@ import xyz.e3ndr.cactusjava.types.transcription.CactusWord;
  *
  * <p>
  * The session owns one time-ordered word list that accumulates across
- * commits: {@link #process} renders the whole list (accumulated + pending),
- * {@link #commit} finalizes the pending window into it, and {@link #stop}
- * returns the whole accumulated partial.
+ * commits: {@link #process} renders the whole list (accumulated + pending)
+ * and commits the pending window automatically once the local window is
+ * full, and {@link #commit} finalizes the pending window into it.
  *
  * <p>
- * Feed audio with {@link #process(float[], int)}, flush a VAD segment with
- * {@link #commit()}, then finalize with {@link #stop()} - or let
- * try-with-resources close the session (the pending tail is discarded).
+ * Feed audio with {@link #process(float[], int)} and flush a VAD segment
+ * with {@link #commit()} - close the session with try-with-resources or
+ * {@link #close()}, which performs a final flush of whatever is still pending.
  */
 @SuppressWarnings("deprecation")
 @RequiredArgsConstructor(access = AccessLevel.PROTECTED)
@@ -81,9 +81,12 @@ public class CactusTrickTranscriber implements Closeable {
      * Feeds 16 kHz mono float32 PCM and synchronously updates the rolling preview.
      * A fast pass over the last 1 s is due every second of audio, and a refine
      * pass over the last 5 s (3 s step, 2 s overlap) every three seconds; each
-     * pass merges its words into the owned list (see {@link #mergeWords}). Audio
-     * older than the local window is evicted, not buffered - a single call with
-     * more than 5 s of audio previews only the retained tail.
+     * pass merges its words into the owned list (see {@link #mergeWords}). Once
+     * the local window is full (5 s of uncommitted audio), the pending window is
+     * committed before the new audio is appended, so a long unbroken utterance
+     * finalizes in bounded 5 s blocks; audio older than the local window is
+     * evicted, not buffered - a single call with more than 5 s of audio previews
+     * only the retained tail.
      * The returned text is the entire preview (accumulated + pending),
      * including its mutable trailing words; {@link #commit()} finalizes the
      * pending window into it. Consecutive duplicate words - a false start
@@ -110,6 +113,10 @@ public class CactusTrickTranscriber implements Closeable {
 
         if (length < 0 || length > pcm.length) {
             throw new IndexOutOfBoundsException("length out of bounds: " + length);
+        }
+
+        if (this.ringSize == WINDOW) {
+            this.commit(); // a full window finalizes before the next audio evicts it
         }
 
         if (length > 0) {
@@ -155,7 +162,9 @@ public class CactusTrickTranscriber implements Closeable {
      *
      * <p>
      * Idempotent: a commit with nothing new pending re-renders the accumulated
-     * partial without an engine pass.
+     * partial without an engine pass. {@link #process} fires this automatically
+     * once the local window is full, so the explicit call is the VAD
+     * segment-boundary variant.
      *
      * @return the accumulated partial string, or {@code null} on a session that
      *         has never seen audio
@@ -189,40 +198,31 @@ public class CactusTrickTranscriber implements Closeable {
     }
 
     /**
-     * Ends the session: commits the pending window (the final flush), then
-     * closes.
-     *
-     * @return  the accumulated partial string, or {@code null} on a session
-     *          that has never seen audio
-     * 
-     * @apiNote  This method will also close the transcriber, so it cannot be
-     *           used again after this call.
+     * Ends the session: a final {@link #commit()} flush of whatever is still
+     * pending, then the engine guard is released. A failed final flush cannot
+     * be retried (the session is ending) and is dropped - the words were
+     * already visible in the {@link #process} previews. Idempotent: a second
+     * close is a no-op.
      */
-    public synchronized @Nullable String stop() throws CactusException {
-        if (!this.running) {
-            throw new IllegalStateException("Transcriber is closed!");
-        }
-
-        try {
-            return this.commit();
-        } finally {
-            this.close();
-        }
-    }
-
     @Override
     public synchronized void close() {
         if (!this.running) {
             return;
         }
-        this.running = false;
-        this.ringSize = 0;
-        this.ringHead = 0;
-        this.words.clear();
-        this.totalSamples = 0;
-        this.nextFast = FAST;
-        this.nextRefine = STEP;
-        Cactus.SESSION_RUNNING.set(false);
+        try {
+            this.commit();
+        } catch (CactusException e) {
+            // the session is ending: release the guard regardless
+        } finally {
+            this.running = false;
+            this.ringSize = 0;
+            this.ringHead = 0;
+            this.words.clear();
+            this.totalSamples = 0;
+            this.nextFast = FAST;
+            this.nextRefine = STEP;
+            Cactus.SESSION_RUNNING.set(false);
+        }
     }
 
     /** Runs one clip pass over {@code count} samples of {@code scratch} and merges the words at the global offset. */

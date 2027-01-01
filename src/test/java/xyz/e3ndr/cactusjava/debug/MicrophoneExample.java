@@ -72,7 +72,7 @@ public class MicrophoneExample {
                 }
 
                 // Finalize the transcription session and print the final result
-                System.out.printf("Final: %s\n", session.stop());
+                System.out.printf("Final: %s\n", session.commit());
                 System.exit(0);
             } catch (Exception e) {
                 e.printStackTrace();

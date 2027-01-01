@@ -37,7 +37,7 @@ public class TrickTranscriptionExample {
             }
 
             long start = System.currentTimeMillis();
-            String fin = session.stop();
+            String fin = session.commit();
 
             long took = System.currentTimeMillis() - start;
 

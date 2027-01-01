@@ -102,7 +102,8 @@ class CactusTest {
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
         float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
 
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null);
+        try (transcriber) {
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, -1));
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, pcm.length + 1));
 
@@ -121,12 +122,12 @@ class CactusTest {
             assertFalse(preview.isEmpty());
             assertNull(transcriber.process(chunk, 0));
 
-            // stop = commit + close: the final flush renders the accumulated partial
-            String finalFlush = transcriber.stop();
+            // the final commit flushes the retained tail into the accumulated partial
+            String finalFlush = transcriber.commit();
             assertNotNull(finalFlush);
             assertFalse(finalFlush.isEmpty());
-            assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
         }
+        assertThrows(IllegalStateException.class, () -> transcriber.process(pcm, 0));
     }
 
     @Test
@@ -140,7 +141,7 @@ class CactusTest {
             wholePreview = transcriber.process(pcm, pcm.length);
             assertNotNull(wholePreview);
             assertFalse(wholePreview.isEmpty());
-            assertNotNull(transcriber.stop());
+            assertNotNull(transcriber.commit());
         }
 
         // the ring retains only the last 5s: a 6s batch feed evicts the head audio
@@ -157,7 +158,7 @@ class CactusTest {
                     chunkPreview = update;
                 }
             }
-            transcriber.stop();
+            transcriber.commit();
         }
         assertNotNull(chunkPreview);
         assertNotEquals(wholePreview, chunkPreview);
@@ -168,7 +169,8 @@ class CactusTest {
         int rate = 16000;
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
 
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null);
+        try (transcriber) {
             assertNull(transcriber.commit()); // a fresh session has nothing to commit
 
             float[] chunk = new float[rate];
@@ -195,10 +197,46 @@ class CactusTest {
             assertNotNull(second);
             assertNotEquals(first, second); // segment 2's words joined the accumulated partial
 
-            // stop = commit + close: the ring is empty, so it re-renders the same partial
-            assertEquals(second, transcriber.stop());
-            assertThrows(IllegalStateException.class, () -> transcriber.commit());
+            // a third commit with nothing pending re-renders the same partial
+            assertEquals(second, transcriber.commit());
         }
+        assertThrows(IllegalStateException.class, () -> transcriber.commit());
+    }
+
+    @Test
+    void trickAutoCommitsWhenTheWindowFills() throws Exception {
+        int rate = 16000;
+        float[] phrase = WavFixture.readF32("phrase.f32.wav");
+        float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
+
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+            float[] chunk = new float[rate];
+            String preview = null;
+            for (int offset = 0; offset < pcm.length; offset += rate) {
+                int length = Math.min(rate, pcm.length - offset);
+                System.arraycopy(pcm, offset, chunk, 0, length);
+                String update = transcriber.process(chunk, length);
+                if (update != null) {
+                    preview = update;
+                }
+                Arrays.fill(chunk, 0f);
+            }
+            assertNotNull(preview);
+            // the 5th chunk filled the window, so the 6th chunk committed the first
+            // 5 s block before appending: the ring holds only the final 1 s + 123 tail
+            assertEquals(pcm.length - 5 * rate, ringSize(transcriber));
+            // committed words persist - the tail is silence, so the final commit
+            // re-renders the same preview
+            String finalFlush = transcriber.commit();
+            assertEquals(preview, finalFlush);
+            assertTrue(finalFlush.startsWith("the quick"));
+        }
+    }
+
+    private static int ringSize(CactusTrickTranscriber transcriber) throws Exception {
+        Field field = CactusTrickTranscriber.class.getDeclaredField("ringSize");
+        field.setAccessible(true);
+        return field.getInt(transcriber);
     }
 
     @Test
