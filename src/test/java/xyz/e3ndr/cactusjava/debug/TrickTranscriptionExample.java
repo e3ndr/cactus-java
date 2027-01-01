@@ -18,7 +18,7 @@ public class TrickTranscriptionExample {
 
         System.out.println("Loaded model, transcribing " + fixture + " (" + sample.length / 16000.0 + "s)");
 
-        try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null)) {
+        try (CactusTrickTranscriber session = Cactus.startTrickTranscription(null, null, true)) {
             float[] buffer = new float[16000 * 1 /*s - the fast pass cadence*/];
 
             for (int i = 0; i < sample.length; i += buffer.length) {

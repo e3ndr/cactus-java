@@ -2,8 +2,8 @@ package xyz.e3ndr.cactusjava;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -102,7 +102,7 @@ class CactusTest {
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
         float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
 
-        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null);
+        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true);
         try (transcriber) {
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, -1));
             assertThrows(IndexOutOfBoundsException.class, () -> transcriber.process(pcm, pcm.length + 1));
@@ -137,7 +137,7 @@ class CactusTest {
         float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
 
         String wholePreview;
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             wholePreview = transcriber.process(pcm, pcm.length);
             assertNotNull(wholePreview);
             assertFalse(wholePreview.isEmpty());
@@ -148,7 +148,7 @@ class CactusTest {
         // before its passes can run, so its preview differs from the 1s-chunk feed's
         // (which previews the head as it scrolls through the ring)
         String chunkPreview = null;
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             float[] chunk = new float[rate];
             for (int offset = 0; offset < pcm.length; offset += rate) {
                 int length = Math.min(rate, pcm.length - offset);
@@ -169,7 +169,7 @@ class CactusTest {
         int rate = 16000;
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
 
-        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null);
+        CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true);
         try (transcriber) {
             assertNull(transcriber.commit()); // a fresh session has nothing to commit
 
@@ -209,7 +209,7 @@ class CactusTest {
         float[] phrase = WavFixture.readF32("phrase.f32.wav");
         float[] pcm = Arrays.copyOf(phrase, Math.max(phrase.length, 6 * rate + 123));
 
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             float[] chunk = new float[rate];
             String preview = null;
             for (int offset = 0; offset < pcm.length; offset += rate) {
@@ -241,9 +241,12 @@ class CactusTest {
 
     @Test
     void trickDegenerateGuardSquelchesRunoutCompletions() throws Exception {
-        // the recording = the phrase + the runout floor after the speech: the engine completes
-        // the quiet tail ("thank you" and friends, cactus-compute/cactus#179) and re-reads of
-        // the same quiet span re-mint them at drifting offsets (the "you you you" degeneration)
+        // the recording = the phrase + the runout floor after the speech: the engine
+        // completes
+        // the quiet tail ("thank you" and friends, cactus-compute/cactus#179) and
+        // re-reads of
+        // the same quiet span re-mint them at drifting offsets (the "you you you"
+        // degeneration)
         int rate = 16000;
         float[] phrase = WavFixture.readF32("recording.f32.wav");
         float[] pcm = Arrays.copyOf(phrase, phrase.length + 4 * rate);
@@ -252,7 +255,7 @@ class CactusTest {
 
         // guard on by default: the completions are squelched, the speech is intact
         String squelched;
-        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null)) {
+        try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, true)) {
             squelched = feed(transcriber, pcm);
         }
         assertNotNull(squelched);
@@ -262,7 +265,8 @@ class CactusTest {
         assertFalse(squelched.contains("okay"), squelched);
         assertFalse(squelched.contains("look"), squelched);
 
-        // the toggle: guard off, the completions survive (the silero-fronted feed's mode)
+        // the toggle: guard off, the completions survive (the silero-fronted feed's
+        // mode)
         String unguarded;
         try (CactusTrickTranscriber transcriber = Cactus.startTrickTranscription("en", null, false)) {
             unguarded = feed(transcriber, pcm);
@@ -299,7 +303,8 @@ class CactusTest {
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
         owned.add(new CactusTrickTranscriber.OwnedWord(3.0, 3.3, "brow"));
 
-        // the next window starts mid-word: the engine emits the clipped tail at local ~0 — it must not replace the full copy
+        // the next window starts mid-word: the engine emits the clipped tail at local
+        // ~0 — it must not replace the full copy
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.02)), 3.0);
         assertEquals(1, owned.size());
         assertEquals("brow", owned.get(0).word);
@@ -308,7 +313,8 @@ class CactusTest {
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("brown", 0.1)), 3.0);
         assertEquals("brown", owned.get(0).word);
 
-        // a clipped tail trailing the owned word by <= BACK_S is the same word — absorbed, not inserted
+        // a clipped tail trailing the owned word by <= BACK_S is the same word —
+        // absorbed, not inserted
         CactusTrickTranscriber.mergeWords(owned, List.of(trickWord("own", 0.01)), 3.5);
         assertEquals(1, owned.size());
 
@@ -320,7 +326,8 @@ class CactusTest {
 
     @Test
     void trickPreviewRenderCollapsesFalseStartDups() {
-        // a false start re-utters the word: same letters within BACK_S -> collapsed, first copy's text wins
+        // a false start re-utters the word: same letters within BACK_S -> collapsed,
+        // first copy's text wins
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
         owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "repeated"));
         owned.add(new CactusTrickTranscriber.OwnedWord(0.28, 0.58, "Repeated"));
@@ -349,7 +356,8 @@ class CactusTest {
 
     @Test
     void trickPreviewRenderIsLowercaseWordStream() {
-        // the preview is a word stream: case and sentence punctuation are stripped at render time
+        // the preview is a word stream: case and sentence punctuation are stripped at
+        // render time
         List<CactusTrickTranscriber.OwnedWord> owned = new ArrayList<>();
         owned.add(new CactusTrickTranscriber.OwnedWord(0.0, 0.3, "Hello,"));
         owned.add(new CactusTrickTranscriber.OwnedWord(0.4, 0.7, "world!"));
